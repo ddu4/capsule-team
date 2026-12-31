@@ -18,7 +18,7 @@ import { installSkills, listCopilotSkills, skillsEnv } from "./server/skills.ts"
 import { blockedLine, connectPaseo } from "./server/connect.ts";
 import { providerEnv } from "./server/paseo-config.ts";
 import type { Board } from "./server/core/board.ts";
-import { agentOf, chooseAfterClose, createTeam, findTeam, identityOf, inWorkspace, messageFacts, openTeam, problemIn, readRoster, rememberContext, standingOf, suggestTeam, teamIn, waitsAfterClose, type Identity } from "./server/team.ts";
+import { agentOf, chooseAfterClose, createTeam, findTeam, identityOf, inWorkspace, messageFacts, openTeam, problemIn, readRoster, rememberContext, standingOf, startByUser, suggestTeam, teamIn, waitsAfterClose, type Identity } from "./server/team.ts";
 import { answerPermission, chatsOf, choosePermissions, keepSafe, noteRan, repair } from "./server/switched.ts";
 import { decidesState } from "./server/decide-setting.ts";
 import { news, promptRole, roleAfterTurn, roleDue } from "./server/told.ts";
@@ -311,7 +311,19 @@ export default function contribute(server: PluginServerContext, test?: { settle?
     if (member !== "supervisor" && board.copies()[member]) throw new Error(`${member} is a clone and takes what is chosen for its member.`);
     const agent = await agentOf(paseo, member === "supervisor" ? local.supervisor : local.seats?.[member]);
     const model = agent ? ownModel(compactor, join(board.team, ".."), agent) : (seat?.model ?? board.config().models?.supervisor)?.replace(/^[^/]*\//, "");
-    chooseShorten(board, member, at, model, agent && sessionOf(agent));
+    const provider = agent?.provider ?? (seat?.model ?? board.config().models?.supervisor)?.split("/")[0];
+    chooseShorten(board, member, at, model, agent && sessionOf(agent), provider);
+    // An idle Claude chat takes its window now; a busy one at a later look.
+    if (provider === "claude") for (const [name, id] of chatsOf(board)) if (name === member || board.copies()[name]?.of === member) void safeguard(paseo, board, name, id);
+    return {};
+  });
+  act(api.writeFirst, async ({ workspaceId, member, words }, { paseo }) => {
+    const board = await teamBoard(paseo, workspaceId);
+    watch.add(join(board.team, ".."));
+    await startByUser(paseo, board, member, words, (agentId, sent) => {
+      approvals.origins.openings.set(agentId, sent.trim());
+      return () => approvals.origins.openings.delete(agentId);
+    });
     return {};
   });
   act(api.compactMember, async ({ agentId }, { paseo }) => (await compactor.compactNow(paseo, agentId), {}));
@@ -413,7 +425,7 @@ export default function contribute(server: PluginServerContext, test?: { settle?
       void sweepCopies(paseo, board).then(() => archiveOrphan(paseo, board, me.seat, agent.id)).catch((e) => console.error("[capsule] could not end a clone:", e));
     }
     await rememberContext(paseo, agent.id, me);
-    if (board) await roleAfterTurn(paseo, board, me, agent.id).catch((e) => console.error("[capsule] could not see whether the chat was shortened:", e));
+    if (board) await roleAfterTurn(paseo, board, me, agent.id, agent.provider === "claude").catch((e) => console.error("[capsule] could not see whether the chat was shortened:", e));
     // Not awaited, as above: its system prompt is brought up to date before somebody writes to it.
     if (roleDue(agent.id) && !watch.holds(me.root)) void watch.reopen(paseo, me.root);
     await compactor.turnEnded(agent.id, me);
@@ -492,7 +504,7 @@ export async function recover(paseo: PaseoApi, approvals: Approvals, compactor: 
   // First: an old built-in that is still there would count as a job's skill in the instructions.
   await each(({ me }) => { const board = openTeam(me.root); if (board) installSkills(board); });
   // Before anything is answered: a seat that goes on can report, and its report brings the supervisor the new instructions while the old turn still runs.
-  await each(({ agent, me }) => { const board = me.role === "supervisor" ? openTeam(me.root) : undefined; if (board && news(board, me, agent.id)) outdated.add(agent.id); });
+  await each(({ agent, me }) => { const board = me.role === "supervisor" ? openTeam(me.root) : undefined; if (board && news(board, me, agent.id)?.onlyWork === false) outdated.add(agent.id); });
   // A team that is left alone gets no reminder either: the hold comes first.
   await each(({ me }) => { const board = openTeam(me.root); if (board && !mayGoOn(board, me.root)) watch.hold(me.root); });
   await each(({ agent, me }) => {

@@ -122,7 +122,8 @@ test("modes chosen at creation are stored on this computer and start the chats i
   assert.equal(sup.config.config.modeId, "allow-all");
   await x.call(sup, "assign", { seat: "api", summary: "x", ask: "y" });
   const api = (x.seat("api") as any).config.config;
-  assert.deepEqual([api.modeId, api.options], ["auto", undefined]);
+  // Only when its chat is shortened, and none of Capsule's rules.
+  assert.deepEqual([api.modeId, api.options], ["auto", { extraArgs: { settings: '{"autoCompactWindow":193000}' } }]);
 
   const plain = fresh(t);
   await createTeam(plain.paseo, input);

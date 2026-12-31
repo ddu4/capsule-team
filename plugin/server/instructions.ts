@@ -180,6 +180,14 @@ const known = (knows: string | undefined) => `# What you know\n\n${knows || "Not
 export const LATE_KNOWLEDGE = "[notice: knowledge] [capsule → supervisor] Your chat was shortened before this.";
 export const lateKnowledge = (knows: string) => `${LATE_KNOWLEDGE}\n\n${known(knows)}`;
 
+/** For a member whose provider shortened the chat by itself: the summary may hold work that has ended since. `knows`: the supervisor's own knowledge. */
+export const SHORTENED = "[chat shortened] [capsule → ";
+export const afterShortening = (seat: string, open: readonly string[], knows?: string) => [
+  `${SHORTENED}${seat}] Your chat was shortened before this, and its summary may be out of date. What follows is the team's board as it is now: where the summary says otherwise, this holds.`,
+  knows === undefined ? "" : known(knows),
+  `# Open work\n\n${open.join("\n") || (knows === undefined ? "No assignment waits for your work: any you had is reported, waiting for an answer, cancelled or closed." : "Nothing is open.")}`,
+].filter(Boolean).join("\n\n");
+
 /** The first message after a compaction. The role and the assignment are repeated, because the summary may have cut them short. For the supervisor, `page` is the team page and `knows` its own knowledge. */
 export function resumeMessage({ board, me, open, text, page, note, knows }: { board: Board; me: Identity; open: readonly string[]; text: string; page?: string; note?: string; knows?: string }) {
   const role = [note, roleOf(board, me, board.config().team.goal ?? "")].filter(Boolean).join("\n\n");

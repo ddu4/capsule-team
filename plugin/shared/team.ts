@@ -33,6 +33,26 @@ export function shortenAt(saved: unknown, window: number | null, luna = Infinity
   const chosen = typeof saved === "number" && saved > 0 ? saved : null;
   return { at: chosen === null ? sizes.findLast((s) => s > COMPACT.warm && s <= usual) ?? COMPACT.warm : sizes.findLast((s) => s <= chosen) ?? sizes[0] ?? SHORTEN[0], saved: chosen, sizes };
 }
+/**
+ * "Shorten chat at" of a Claude member. Claude Code shortens its chats itself: Capsule gives it a window, and it starts CLAUDE_MARGIN
+ * below that (seen live: a window of 100000 shortens at 67k to 69k). A window under CLAUDE_MIN_WINDOW it ignores without a word.
+ */
+export const CLAUDE_SHORTEN = [80_000, COMPACT.warm, 160_000, 200_000, 300_000, 400_000] as const;
+export const CLAUDE_USUAL = 160_000;
+export const CLAUDE_MARGIN = 33_000;
+export const CLAUDE_MIN_WINDOW = 100_000;
+export const claudeWindow = (at: number) => Math.max(CLAUDE_MIN_WINDOW, at + CLAUDE_MARGIN);
+/** The saved choice "Leave it to Claude Code". Where a number is expected, it reads as no choice. */
+export const OWN_SHORTEN = "own";
+/** Like shortenAt. An unknown window allows up to CLAUDE_USUAL. */
+export function claudeShortenAt(saved: unknown, window: number | null, kind?: string): { at: number; saved: number | null; sizes: number[]; usual: number } {
+  const sizes: number[] = CLAUDE_SHORTEN.filter((s) => s <= (window ? window * 0.8 : CLAUDE_USUAL));
+  const usual = sizes.findLast((s) => s <= (kind === "product" ? 200_000 : CLAUDE_USUAL)) ?? CLAUDE_USUAL;
+  const chosen = typeof saved === "number" && saved > 0 ? saved : null;
+  return { at: chosen === null ? usual : sizes.findLast((s) => s <= chosen) ?? sizes[0] ?? CLAUDE_SHORTEN[0], saved: chosen, sizes, usual };
+}
+/** What a Codex member gets checked, as seen in live runs. */
+export const CODEX_UNCHECKED = "Capsule's rules do not check what a Codex member does. In Auto-review nothing reaches Capsule, pushes included. In the other modes you are asked only about what Codex's sandbox stops, and you answer in its chat.";
 export const TOOL_NAMES = ["assign", "report", "close", "lookup", "rule", "team_skill", "staff", "ask", "bring", "needs_user", "decide"] as const;
 
 const workspace = z.object({ workspaceId: z.string().min(1) });
@@ -50,6 +70,15 @@ export const KINDS = {
   product: "Plans what to build and why, with the user and any customers: ask about it",
 } as const;
 export type Kind = keyof typeof KINDS;
+/** What a kind that needs no folders answers for, until the user says otherwise. A maker has none: it needs folders to change. */
+export const KIND_SUBJECTS: Partial<Record<Kind, string>> = { reviewer: "Reviewing the team's work", researcher: "Research for the team", operator: "Running ongoing things", product: "Customers" };
+
+/** A notice about a new member as the user reads it: the model by its name on screen, folder patterns in words. The stored line keeps both as written. */
+export const staffedLine = (line: string, label: (model: string) => string | undefined) =>
+  line.replace(/\b((?:You|The supervisor) added [a-z0-9-]+ on )([^\s,]+)(, for )([^:]*)/, (_, head: string, model: string, mid: string, part: string) => {
+    const folders = part.replace(/(^|[ (])(!?)(?:([^\s,()!]+)\/)?\*\*(?=$|[\s,)])/g, (_m, before: string, not: string, dir?: string) => `${before}${not ? "not " : ""}${dir ? `the ${dir} folder` : "all files"}`);
+    return `${head}${label(model) ?? model.split("/").pop()}${mid}${folders}`;
+  });
 
 /** A seat's `about` in team.toml: one line, cut here. Empty means none. */
 export const ABOUT_MAX = 80;
@@ -175,7 +204,10 @@ const member = z.object({
   /** "Shorten chat at": see shortenOf. Missing from an older server part, and for an inactive member. */ shorten: z.object({ at: z.number(), saved: z.number().nullable(), sizes: z.array(z.number()),
     /** The usual size of this member; missing from an older server part, which knows only one. */ usual: z.number().optional(),
     /** The window the shares are of; null while it is not known. */ window: z.number().nullable().optional(),
-    /** Set where Luna, not the member's window, leaves larger sizes out: what Luna takes in this chat, or null while nothing says. */ luna: z.number().nullable().optional() }).optional(),
+    /** Set where Luna, not the member's window, leaves larger sizes out: what Luna takes in this chat, or null while nothing says. */ luna: z.number().nullable().optional(),
+    /** A Claude member, whose chat Claude Code shortens itself. `window`: what it is told, or null. `own`: left to Claude Code. `yours`: a smaller size of the user's own setting applies. */
+    claude: z.object({ window: z.number().nullable(), own: z.boolean().optional(), yours: z.number().optional(), larger: z.boolean().optional(), env: z.boolean().optional(), off: z.boolean().optional(),
+      /** The chat does not have it yet. */ waits: z.boolean().optional() }).optional() }).optional(),
   lastCompaction: compaction.nullable(), /** Why its messages are waiting. */ held: z.string().nullable(), trouble: z.array(trouble),
   /** The budget keeps the team stopped and work for this member waits for it. */ budgetWaits: z.boolean().optional(),
   /** The budget keeps the team stopped and the supervisor has still to check what this member reported. */ checkWaits: z.boolean().optional(),
@@ -438,7 +470,11 @@ export const answerTrigger = defineRpc({ name: "team.trigger", input: workspace.
 export const answerStaffCard = defineRpc({ name: "team.staff_answer", input: workspace.extend({ request: z.string(), allow: z.boolean() }), output: z.object({}) });
 export const answerSkip = defineRpc({ name: "team.gate_skip", input: workspace.extend({ assignment: z.string(), request: z.string(), allow: z.boolean() }), output: z.object({}) });
 /** The user's own choice on a member's card: one of the sizes offered there. No agent tool calls this. */
-export const setShorten = defineRpc({ name: "team.shorten", input: workspace.extend({ member: z.string(), at: z.number() }), output: z.object({}) });
+export const setShorten = defineRpc({ name: "team.shorten", input: workspace.extend({ member: z.string(), at: z.union([z.number(), z.literal(OWN_SHORTEN)]) }), output: z.object({}) });
+/** How long the user's first message to a product member may be. */
+export const FIRST_MAX = 20_000;
+/** The user writes to a product member that has no chat yet, which starts it. No agent tool calls this. */
+export const writeFirst = defineRpc({ name: "team.write", input: workspace.extend({ member: z.string(), words: z.string().trim().min(1).max(FIRST_MAX) }), output: z.object({}) });
 export const compactMember = defineRpc({ name: "team.compact", input: workspace.extend({ agentId: z.string() }), output: z.object({}) });
 
 /** Team skills, for the user's own changes. `version` is what `openSkill` answered, "" for a skill the team does not have yet: a save is refused if the file changed since. */

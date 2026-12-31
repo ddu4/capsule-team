@@ -4,9 +4,9 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path";
 import { test } from "node:test";
 import { Board } from "../server/core/board.ts";
-import { chooseShorten, ownModel, saveShorten, shortenOf } from "../server/shorten.ts";
+import { chooseShorten, claudeShortenOf, ownModel, saveShorten, shortenOf } from "../server/shorten.ts";
 import { chatOf } from "../server/windows.ts";
-import { ANY_LUNA, COMPACT, offersCompact, SHORTEN, shortenAt } from "../shared/team.ts";
+import { ANY_LUNA, CLAUDE_MIN_WINDOW, CLAUDE_SHORTEN, claudeShortenAt, claudeWindow, COMPACT, offersCompact, SHORTEN, shortenAt } from "../shared/team.ts";
 import { setUp } from "./paseo.ts";
 
 const UP_TO_200 = [60_000, 80_000, 120_000, 160_000, 200_000];
@@ -189,4 +189,48 @@ test("a card offers to shorten from the member's own limit", () => {
   const m = (contextUsed: number, at: number) => ({ contextUsed, cacheExpired: false, shorten: { at, saved: null, sizes: [] } });
   assert.deepEqual([offersCompact(m(90_000, 80_000)), offersCompact(m(150_000, 200_000)), offersCompact(m(200_000, 200_000))], [true, false, true]);
   assert.equal(offersCompact({ contextUsed: 120_000 }), true, "from an older server part");
+});
+
+test("a Claude member's sizes, and no window under the 100000 that Claude Code would ignore", () => {
+  const sizes = (window: number | null) => claudeShortenAt(undefined, window).sizes;
+  assert.deepEqual(sizes(1_000_000), [80_000, 120_000, 160_000, 200_000, 300_000, 400_000]);
+  assert.deepEqual(sizes(200_000), [80_000, 120_000, 160_000]);
+  assert.deepEqual(sizes(null), [80_000, 120_000, 160_000]);
+  assert.deepEqual([claudeShortenAt(undefined, 1_000_000).at, claudeShortenAt(undefined, 1_000_000, "product").at, claudeShortenAt(undefined, 200_000, "product").at], [160_000, 200_000, 160_000]);
+  assert.equal(claudeShortenAt(60_000, 1_000_000).at, 80_000, "a size chosen on Copilot");
+  for (const s of CLAUDE_SHORTEN) assert.ok(claudeWindow(s) >= CLAUDE_MIN_WINDOW, String(s));
+  assert.equal(claudeWindow(80_000), 113_000);
+});
+
+test("the user's own Claude Code settings: a smaller size stays until one is picked, and the card says what decides", async (t) => {
+  const x = setUp(t);
+  await x.create();
+  const board = new Board(x.root), of = () => claudeShortenOf(x.root, "api", "claude-big");
+  const settings = (file: string, value: object) => { mkdirSync(join(x.root, file, ".."), { recursive: true }); writeFileSync(join(x.root, file), JSON.stringify(value)); };
+  assert.deepEqual([of().at, of().claude], [160_000, { window: 193_000 }]);
+
+  settings("claude/settings.json", { autoCompactWindow: 50_000 });
+  assert.deepEqual(of().claude, { window: 193_000 }, "Claude Code ignores it");
+  settings("claude/settings.json", { autoCompactWindow: 400_000, modelSettings: { "claude-big": { autoCompactWindow: 150_000 } } });
+  assert.deepEqual([of().at, of().claude], [117_000, { window: null, yours: 117_000 }]);
+  chooseShorten(board, "api", 160_000, "claude-big", undefined, "claude");
+  assert.deepEqual([of().at, of().claude], [160_000, { window: 193_000 }], "a picked size is kept, also the usual one");
+  settings(".claude/settings.local.json", { modelSettings: { "claude-big": { autoCompactWindow: "auto" } } });
+  settings(".claude/settings.json", { autoCompactEnabled: false, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" } });
+  assert.deepEqual(of().claude, { window: 193_000, env: true, off: true });
+  settings("claude/settings.json", { autoCompactWindow: 900_000 });
+  settings(".claude/settings.json", {});
+  settings(".claude/settings.local.json", {});
+  assert.deepEqual(of().claude, { window: 193_000, larger: true });
+
+  chooseShorten(board, "api", "own", "claude-big", undefined, "claude");
+  assert.deepEqual([of().at, of().claude], [160_000, { window: null, own: true }]);
+  settings(".claude/settings.json", { autoCompactEnabled: false, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" } });
+  assert.deepEqual(of().claude, { window: null, own: true, env: true, off: true }, "they decide also where nothing is sent");
+  settings("claude/settings.json", { autoCompactWindow: 150_000 });
+  assert.deepEqual(claudeShortenOf(x.root, "web", "claude-big").claude, { window: null, yours: 117_000, env: true, off: true });
+  settings("claude/settings.json", { autoCompactWindow: 900_000 });
+  settings(".claude/settings.json", {});
+  assert.throws(() => chooseShorten(board, "api", "own", "gpt", undefined, "copilot"), /not one of the sizes/);
+  assert.throws(() => chooseShorten(board, "api", 60_000, "claude-big", undefined, "claude"), /60k is not one of the sizes/);
 });

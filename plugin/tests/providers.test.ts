@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { approvalsText, catalogOf, claudeSignedOut, claudeVersion, errorLines, modelLines, sightLines, type ProviderEntry } from "../client/providers.ts";
+import { approvalsText, catalogOf, claudeSignedOut, claudeVersion, cloneShorten, codexShortens, errorLines, modelLines, sightLines, type ProviderEntry } from "../client/providers.ts";
 import { CLAUDE_OPTIONS, createTeam, openTeam, readRoster, sightOf } from "../server/team.ts";
 import { readSettings, saveSettings } from "../server/settings.ts";
-import { setUp } from "./paseo.ts";
+import { CLAUDE_STARTED, setUp } from "./paseo.ts";
 
 const model = (id: string, description = "", more: object = {}) => ({ id, label: id, description, ...more });
 const copilot: ProviderEntry = { provider: "copilot", status: "ready", label: "Copilot", models: [model("claude-opus-5.5", "Powerful · High cost"), model("claude-sonnet-5.6", "Versatile · Medium cost"), model("claude-haiku-5.5", "Fast · Low cost")] };
@@ -45,7 +45,8 @@ test("both providers are grouped and named, and an untested one says so", () => 
   assert.equal(c.byId.get("codex/gpt-x")!.mark, undefined);
   assert.match(c.prices!, /Only Copilot's models have numbers/);
   assert.deepEqual(catalogOf([codex]).options.map((o) => o.group), ["Codex · not tested with Capsule"]);
-  assert.match(modelLines("codex/gpt-x")[0].text, /not tested with Codex/);
+  assert.match(modelLines("codex/gpt-x")[0].text, /rules do not check what a Codex member does\. In Auto-review nothing reaches Capsule/);
+  assert.match(modelLines("pi/m")[0].text, /not tested with Pi: this member may act without Capsule seeing it/);
   assert.deepEqual(modelLines("copilot/claude-sonnet-5.6", { skills: 2 }), []);
   assert.deepEqual(modelLines("claude/claude-sonnet-5-6"), []);
 });
@@ -71,7 +72,15 @@ test("a card says what Capsule sees of each kind of member", () => {
   assert.match(card({ model: "claude/m", sight: "no-rules" }), /^! This chat runs without Capsule's rules.*pushes and deploys.*move it to Copilot/);
   assert.doesNotMatch(card({ model: "claude/m", sight: "no-rules" }), /hooks/);
   assert.match(card({ model: "copilot/m", sight: "auto" }), /^! Auto Accept is on.*pushes too/);
-  assert.match(card({ model: "codex/m", sight: "untested" }), /^! Capsule is not tested with Codex.*pushes may not wait/);
+  assert.match(card({ model: "codex/m", sight: "untested" }), /^! Capsule's rules do not check what a Codex member does\..*answer in its chat\. Move its chat/);
+  assert.equal(codexShortens(258_400), "Codex shortens this chat by itself near 245k. Capsule offers no size for it.");
+  assert.equal(codexShortens(475_000), "Codex shortens this chat by itself near 450k. Capsule offers no size for it.");
+  assert.equal(codexShortens(null), "Codex shortens this chat by itself, near 245k for most models. Capsule offers no size for it.");
+  const parent = { name: "api", model: "claude/m" };
+  assert.deepEqual(cloneShorten("api-clone1", parent, 160_000, {}), { row: "160k. It follows api's choice.", note: "" });
+  assert.deepEqual(cloneShorten("api-clone1", parent, 117_000, { yours: 117_000 }), { row: "About 117k, your own Claude Code setting. It follows api's choice.", note: "" });
+  assert.equal(cloneShorten("api-clone1", { name: "api", model: "codex/m" }, 160_000, { own: true, off: true }).row, "Left to Claude Code.");
+  assert.match(cloneShorten("api-clone1", parent, 160_000, { own: true, off: true }).note, /so this chat is not shortened by itself\.$/);
   assert.match(card({ model: "claude/m", skills: ["debug"] }), /does not load its team skills/);
   assert.match(card({ model: "claude/m" }, "2.1.357"), /! Capsule is tested with Claude Code 2\.1\.358, not with your older 2\.1\.357/);
   for (const version of ["2.1.358", "2.1.1000", "3.0.0"]) assert.doesNotMatch(card({ model: "claude/m" }, version), /Claude Code/);
@@ -108,7 +117,7 @@ test("the server tells which members it sees: by the options the live chat runs 
   (x.seat("web") as any).currentModeId = "https://agentclientprotocol.com/protocol/session-modes#agent";
   assert.equal((await x.roster()).web, undefined);
   const api = x.seat("api") as any;
-  assert.deepEqual(api.options, CLAUDE_OPTIONS);
+  assert.deepEqual(api.options, CLAUDE_STARTED);
   // A chat started without Capsule's options.
   api.options = {};
   assert.equal((await x.roster()).api, "no-rules");

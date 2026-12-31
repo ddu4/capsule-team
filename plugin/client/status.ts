@@ -27,6 +27,10 @@ export const finishedBy = (a: Pick<Assignment, "seat" | "clone">, members: reado
 /** One card at a time: an approval, a skipped push, a trigger or a change of members asks him first, and the question after it. */
 export const questionCard = (roster: Pick<Roster, "requests"> & Partial<Pick<Roster, "skips" | "asks" | "staffCard" | "question" | "members">>) => (roster.requests.length || roster.skips?.length || roster.asks?.length || roster.staffCard || roster.members?.some((m) => m.permissions?.ask && m.status !== "inactive") ? undefined : roster.question);
 
+/** Over a first message still typed here: whether it arrived is not known, so neither is claimed. */
+export const DRAFT_LABEL = "Your draft";
+export const draftLine = (name: string) => `Look in ${name}'s chat before you send this: it may have arrived.`;
+
 export function doing(m: Member, roster: Pick<Roster, "open" | "requests"> & Partial<Pick<Roster, "members" | "question">>): Doing {
   const now = pick(m, roster);
   return { ...now, tone: toneOf(now.state) };
@@ -60,6 +64,6 @@ function pick(m: Member, { open, requests, members, question }: Parameters<typeo
   if (unanswered.length) return { icon: "CirclePause", state: "idle", text: `waits for ${and([...new Set(unanswered.map((q) => (q.state === "waiting" ? shownName(q.to, members) : "the supervisor")))])}`, rank: 1 };
   const awaited = m.role === "supervisor" ? [...new Set(open.filter((r) => r.status === "open" && r.type !== "fyi").map((r) => r.seat))] : [];
   if (awaited.length) return { icon: "CirclePause", state: "idle", text: `waits for ${and(awaited.map((n) => shownName(n, members)))}`, rank: 1 };
-  if (m.status === "not started") return { icon: "CircleDashed", state: "idle", text: "starts with its first assignment", rank };
+  if (m.status === "not started") return { icon: "CircleDashed", state: "idle", text: m.kind === "product" && !m.copy ? "starts when you write to it" : "starts with its first assignment", rank };
   return { icon: m.status === "resting" ? "Moon" : "CircleDashed", state: "idle", text: "idle", rank };
 }

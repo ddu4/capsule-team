@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { fieldsOf, patchOf, seatsMissing, settingsMissing, settingsPatch, split, splitFolders, takesAllAway } from "../client/members.ts";
+import { answersFor, fieldsOf, patchOf, seatsMissing, settingsMissing, settingsPatch, split, splitFolders, startFrom, takesAllAway } from "../client/members.ts";
 import { restartNotice, roleOf } from "../server/instructions.ts";
 import { readSettings, saveSettings, tellNow } from "../server/settings.ts";
 import { chooseJob } from "../server/skill-edit.ts";
@@ -61,6 +61,24 @@ test("members picked by hand above the limit raise it, and get their subject, ki
   const r = (await roster(x))!;
   assert.deepEqual(r.members.find((m) => m.name === "critic")!.skills, ["mine"]);
   assert.equal(x.agents.size, 1, "members start with their first assignment");
+});
+
+test("a kind that needs no folders can be sent as it is picked, and its card says what it answers for", async (t) => {
+  const none = { name: "", kind: null, about: "", folders: "", subject: "", model: "copilot/m", skills: [] };
+  for (const kind of ["reviewer", "researcher", "operator", "product"] as const) assert.equal(seatsMissing([{ ...none, ...startFrom(none, kind, []) }]), null);
+  // A maker changes files, so the user says which.
+  assert.match(seatsMissing([{ ...none, ...startFrom(none, "maker", []) }])!, /Say what maker answers for/);
+
+  const picked = { ...none, ...startFrom(none, "reviewer", ["reviewer"]) };
+  assert.equal(picked.name, "reviewer-2");
+  // What the user wrote stays; what the last kind filled in goes with it.
+  const own = { ...picked, subject: "Releases" };
+  assert.equal({ ...own, ...startFrom(own, "operator", []) }.subject, "Releases");
+  assert.equal({ ...picked, ...startFrom(picked, null, []) }.subject, "");
+
+  const x = setUp(t);
+  await createTeam(x.paseo, { ...input, seats: [{ name: picked.name, owns: [], subject: picked.subject, kind: "reviewer" as const, about: picked.about, model: picked.model }] });
+  assert.equal(answersFor((await roster(x))!.members.find((m) => m.name === "reviewer-2")!), "Reviewing the team's work");
 });
 
 test("two members picked by hand cannot answer for the same", async (t) => {

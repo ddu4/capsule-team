@@ -9,12 +9,14 @@ import { eventsDir } from "../server/paseo-config.ts";
 import { reach } from "../server/receivers.ts";
 import { changeByUser } from "../server/staff.ts";
 import { answerPermission, choosePermissions, keepSafe, noteRan } from "../server/switched.ts";
-import { CLAUDE_OPTIONS, openTeam, readRoster } from "../server/team.ts";
-import { request, setUp, type Agent } from "./paseo.ts";
+import { openTeam, readRoster } from "../server/team.ts";
+import { CLAUDE_STARTED as CLAUDE_OPTIONS, request, setUp, type Agent } from "./paseo.ts";
 
 const AGENT = "https://agentclientprotocol.com/protocol/session-modes#agent", PLAN = "https://agentclientprotocol.com/protocol/session-modes#plan";
 const COPILOT = [{ id: AGENT, label: "Agent" }, { id: PLAN, label: "Plan" }, { id: "allow-all", label: "Allow All" }];
 const CLAUDE = [{ id: "plan", label: "Plan Mode" }, { id: "default", label: "Always Ask" }, { id: "acceptEdits", label: "Accept File Edits" }, { id: "auto", label: "Auto mode" }, { id: "bypassPermissions", label: "Bypass" }];
+/** The start options of a member in a mode of its own: the size, without Capsule's rules. */
+const SIZE_ONLY = { extraArgs: { settings: '{"autoCompactWindow":193000}' } };
 
 async function team(t: TestContext) {
   const x = setUp(t);
@@ -88,7 +90,7 @@ test("a Claude member: the chosen mode waits for an idle chat, then reload and o
   x.api.status = "idle";
   x.api.pendingPermissions = [];
   await x.look();
-  assert.deepEqual([x.api.options, x.api.currentModeId, x.api.reloads, entryOf(x.root, "api").pending, (await x.member()).sight], [{ extraArgs: null }, "bypassPermissions", 1, undefined, "mode"]);
+  assert.deepEqual([x.api.options, x.api.currentModeId, x.api.reloads, entryOf(x.root, "api").pending, (await x.member()).sight], [SIZE_ONLY, "bypassPermissions", 1, undefined, "mode"]);
   assert.equal(x.compactor.heldBack(x.api.id, (await x.paseo.agents.ref(x.api.id).refresh())!.agent, "a message"), false, "its messages are not held for missing rules");
   // Claude itself enters modes that ask.
   x.set(x.api, "plan");
@@ -98,7 +100,7 @@ test("a Claude member: the chosen mode waits for an idle chat, then reload and o
   x.api.started = true;
   x.api.status = "running";
   await x.choose(null);
-  assert.deepEqual([x.api.options, entryOf(x.root, "api").pending, (await x.member()).sight], [{ extraArgs: null }, true, "no-rules"]);
+  assert.deepEqual([x.api.options, entryOf(x.root, "api").pending, (await x.member()).sight], [SIZE_ONLY, true, "no-rules"]);
   x.api.status = "idle";
   await x.look();
   assert.deepEqual([x.api.options, x.api.currentModeId, x.api.reloads, entryOf(x.root, "api"), (await x.member()).sight], [CLAUDE_OPTIONS, "default", 2, {}, undefined]);
@@ -157,7 +159,8 @@ test("after a restart of the plugin a choice and a switch under way hold, in bot
   const x = await team(t);
   x.toClaude(x.api);
   const setMode = async (id: string, _p: string, mode: string) => { x.set(x.agents.get(id)!, mode); };
-  for (const [mode, expected] of [["auto", ["auto", { extraArgs: null }]], [null, ["default", CLAUDE_OPTIONS]]] as const) {
+  const windowOnly = { extraArgs: { settings: '{"autoCompactWindow":193000}' } };
+  for (const [mode, expected] of [["auto", ["auto", windowOnly]], [null, ["default", CLAUDE_OPTIONS]]] as const) {
     x.api.status = "running";
     x.api.started = true;
     await x.choose(mode);
@@ -255,7 +258,7 @@ test("Claude: only a mode that never asks is asked about, and the rules hold unt
   await x.ask(x.api, "r1", "cat api/a.ts");
   assert.equal(x.answers.at(-1)!.response.behavior, "allow");
   await x.answer("bypassPermissions", true);
-  assert.deepEqual([x.api.options, x.api.reloads, (await x.member()).sight], [{ extraArgs: null }, 1, "mode"]);
+  assert.deepEqual([x.api.options, x.api.reloads, (await x.member()).sight], [SIZE_ONLY, 1, "mode"]);
 });
 
 test("no tool, team.toml or team file of a repository sets a mode", async (t) => {
@@ -376,7 +379,7 @@ test("a new chat of the member starts in the chosen mode, without the start opti
     await x.choose(mode, "web");
     await x.call(x.sup, "assign", { seat: "web", summary: "x", ask: "y" });
     const { config } = x.seat("web").config;
-    assert.deepEqual([config.modeId, config.options], mode ? [mode, undefined] : [undefined, CLAUDE_OPTIONS]);
+    assert.deepEqual([config.modeId, config.options], mode ? [mode, { extraArgs: { settings: '{"autoCompactWindow":193000}' } }] : [undefined, CLAUDE_OPTIONS]);
   }
   const x = await team(t);
   await choosePermissions({ paseo: x.paseo, compactor: x.compactor, approvals: x.approvals }, x.board(), "web", "allow-all");

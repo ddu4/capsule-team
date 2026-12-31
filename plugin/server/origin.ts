@@ -82,6 +82,8 @@ function goesOn({ text, id }: Said): boolean {
 export class Turns {
   private readonly turns = new Map<string, Turn>();
   private readonly ended = new Map<string, { turn: Turn; canceled: boolean; at: number }>();
+  /** First messages of chats that the user started by writing: theirs, though they begin as a member's first message does. */
+  readonly openings = new Map<string, string>();
 
   begin(agentId: string, turnId: string, guarded = false) {
     const last = this.ended.get(agentId);
@@ -106,6 +108,7 @@ export class Turns {
   forget(agentId: string) {
     this.turns.delete(agentId);
     this.ended.delete(agentId);
+    this.openings.delete(agentId);
   }
 
   /** Whether a turn that Capsule saw start has not ended. */
@@ -194,7 +197,7 @@ export class Turns {
       return (turn.lock = { event: true, ...(title ? { title } : {}) });
     }
     if ([...said, ...stray].some((m) => TAINTED.test(m.text))) return (turn.lock = { event: false, carried: true });
-    if (turn.unlocked || said.some(assigns)) { turn.unlocked = true; return; }
+    if (turn.unlocked || said.some(assigns) || said.some((m) => m.text.trim() === this.openings.get(agentId))) { turn.unlocked = true; return; }
     // Capsule's reminder of a report, its note of a denial and the end of a background command go on with the turn before.
     if (whole && said.every(goesOn) && stray.every(goesOn)) {
       const lock = turn.before ? await this.read(paseo, agentId, turn.before) : { event: false };

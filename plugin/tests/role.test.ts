@@ -92,6 +92,32 @@ test("a shortened chat whose system prompt holds an older role is opened anew, b
   assert.equal(reopened, "", "once");
 });
 
+test("after Claude's own shortening, open work goes once with the next message, as the board has it then", async (t) => {
+  const k = await team(t), api = k.x.seat("api"), sup = k.x.seat("supervisor");
+  for (const a of [api, sup]) a.provider = "claude";
+  await k.open(api, true);
+  await k.open(sup, true);
+  const deliver = (a: typeof api) => news(k.board(), identityOf(a.metadata)!, a.id)?.sent();
+  deliver(api);
+  deliver(sup);
+  assert.equal(k.due(api), "");
+  await k.turn(api, "completed");
+  const first = k.due(api);
+  assert.match(first, /^\[chat shortened\] \[capsule → api\][^]*# Open work\n\n- A-001 api \[open\]: Change the login(\n|$)/);
+  await k.x.call(sup, "close", { assignment: "A-001", outcome: "cancelled", note: "not needed" });
+  deliver(api);
+  assert.equal(k.due(api), "", "once");
+
+  await k.turn(api, "completed", new Date(Date.now() + 5000).toISOString());
+  assert.match(k.due(api), /No assignment waits for your work: any you had is reported, waiting for an answer, cancelled or closed\./);
+  assert.doesNotMatch(k.due(api), /- A-001|Change the login/);
+  // A message that was queued before the shortening has nothing of this: the member's next team call brings it.
+  assert.match(await k.x.call(api, "lookup", {}), /\[chat shortened\] \[capsule → api\]/);
+  assert.equal(k.due(api), "", "once");
+  await k.turn(sup, "completed");
+  assert.match(k.due(sup), /\[chat shortened\] \[capsule → supervisor\][^]*# What you know[^]*# Open work/);
+});
+
 test("a clone in its own worktree is told that it works there, in its system prompt and after", async (t) => {
   const k = await team(t), api = k.x.seat("api");
   k.board().updateLocal((l) => {

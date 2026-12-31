@@ -4,13 +4,13 @@ import { Loading, Modal, SettingsSwitch, useToast } from "@getpaseo/plugin/clien
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { changeMember, COMPACT, readSettings, setShorten, SHORTEN, type Member, type Roster } from "../shared/team";
+import { changeMember, CLAUDE_USUAL, COMPACT, OWN_SHORTEN, readSettings, setShorten, SHORTEN, type Member, type Roster } from "../shared/team";
 import { MemberFields } from "./fields";
 import { answersFor, fieldsOf, patchOf, takesAllAway, type Fields } from "./members.ts";
 import { useClaude, useModels } from "./models";
 import { MemberPermissionField, PermissionRow, useSavePermission } from "./permission-field";
 import { bringsHint, hasModes } from "./permissions.ts";
-import { errorLines, providerOf, sightLines } from "./providers.ts";
+import { claudeNote, cloneShorten, codexShortens, errorLines, providerOf, sightLines } from "./providers.ts";
 import { Button, errorText, Lines, Picker, T, UiContext, useUi } from "./ui";
 
 export function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -52,6 +52,9 @@ export function MemberCard({ member: m, roster, extra, onOpen }: { member: Membe
           {inactive || copy ? null : <PermissionRow member={m} workspaceId={roster.workspaceId} />}
           <Lines lines={[...errorLines(m, signedOut), ...sightLines(m, version)]} />
           {m.shorten && !copy && m.model.startsWith("copilot/") ? <Shorten member={m} shorten={m.shorten} workspaceId={roster.workspaceId} /> : null}
+          {m.shorten?.claude && !copy && providerOf(m.model) === "claude" ? <ClaudeShorten member={m} shorten={m.shorten} claude={m.shorten.claude} workspaceId={roster.workspaceId} /> : null}
+          {m.shorten?.claude && copy && providerOf(m.model) === "claude" ? <CloneShorten name={m.name} of={{ name: copy.of, model: roster.members.find((x) => x.name === copy.of)?.model ?? "" }} at={m.shorten.at} claude={m.shorten.claude} /> : null}
+          {!copy && providerOf(m.model) === "codex" && !inactive ? <T size="sm" tone="muted">{codexShortens(m.contextMax)}</T> : null}
           {m.brings_work !== undefined && !inactive ? <SettingsSwitch label="May bring in work" hint={`${bringsHint(m)}${m.brings_work_due ? " Not in effect yet: ready after its current work." : ""}`} testID={`capsule-brings-work-${m.name}`} value={m.brings_work} disabled={change.isPending || !!m.deactivating} onValueChange={(on) => change.mutate({ action: "change", brings_work: on })} /> : null}
           {inactive ? <Row label="Inactive">{`${m.inactiveSince ? `since ${since(m.inactiveSince)}. ` : ""}Its knowledge is kept.`}</Row> : null}
           {extra}
@@ -87,16 +90,52 @@ const size = (n: number) => `${n / 1000}k`;
 /** From here on, a GPT model's tokens cost double. */
 const GPT_DOUBLE = 272_000;
 
-/** When Capsule shortens this member's chat before a wake while its cache is still warm. */
-function Shorten({ member: m, shorten: { at, saved, sizes, window, luna, usual = COMPACT.warm }, workspaceId }: { member: Member; shorten: NonNullable<Member["shorten"]>; workspaceId: string }) {
+/** The picker's choice, and what saves it. */
+function useSaveShorten(workspaceId: string, member: string) {
   const toast = useToast();
   const queries = useQueryClient();
   const run = useRpc(setShorten);
-  const save = useMutation({
-    mutationFn: (next: number) => run({ workspaceId, member: m.name, at: next }),
+  return useMutation({
+    mutationFn: (next: number | typeof OWN_SHORTEN) => run({ workspaceId, member, at: next }),
     onError: (e) => toast.error(errorText(e)),
     onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
   });
+}
+
+function CloneShorten({ name, of, at, claude }: { name: string; of: { name: string; model: string }; at: number; claude: NonNullable<NonNullable<Member["shorten"]>["claude"]> }) {
+  const { row, note } = cloneShorten(name, of, at, claude);
+  return (
+    <View style={{ gap: 4 }}>
+      <Row label="Shorten chat at">{row}</Row>
+      {note ? <T size="sm" tone="muted">{note}</T> : null}
+    </View>
+  );
+}
+
+/** The size at which Claude Code shortens this member's chat. */
+function ClaudeShorten({ member: m, shorten: { at, saved, sizes, window, usual = CLAUDE_USUAL }, claude, workspaceId }: { member: Member; shorten: NonNullable<Member["shorten"]>; claude: NonNullable<NonNullable<Member["shorten"]>["claude"]>; workspaceId: string }) {
+  const save = useSaveShorten(workspaceId, m.name);
+  const value = save.isPending ? String(save.variables) : claude.own ? OWN_SHORTEN : claude.yours !== undefined ? "yours" : String(at);
+  const extra = claudeNote(m.name, claude);
+  return (
+    <View style={{ gap: 4 }}>
+      <Picker label="Shorten chat at" title={`Shorten ${m.name}'s chat at`} value={value}
+        options={[
+          ...(claude.yours !== undefined ? [{ id: "yours", label: `Your setting · about ${Math.round(claude.yours / 1000)}k` }] : []),
+          ...[...new Set([...sizes, usual])].sort((a, b) => a - b).map((s) => ({ id: String(s), label: window ? `${size(s)} · ${Math.round((s / window) * 100)}%` : `${size(s)} tokens`, mark: s === usual ? "usual" : undefined })),
+          { id: OWN_SHORTEN, label: "Leave it to Claude Code" },
+        ]} onChange={(id) => { if (id !== "yours") save.mutate(id === OWN_SHORTEN ? OWN_SHORTEN : Number(id)); }} />
+      {claude.off || (claude.env && !claude.own) ? null : <T size="sm" tone="muted">{claude.own ? "Claude Code decides when to shorten this chat." : "Claude Code shortens this chat at about this size, also in the middle of work. Some detail is lost."}</T>}
+      {extra ? <T size="sm" tone="muted">{extra}</T> : null}
+      {window === null ? <T size="sm" tone="muted">Larger sizes are offered once this model's window is known, after its first call.</T> : null}
+      {!claude.own && !claude.off && !claude.env && claude.yours === undefined && saved !== null && saved !== at ? <T size="sm" tone="muted">{`You chose ${size(saved)}. That does not fit here, so ${size(at)} applies.`}</T> : null}
+    </View>
+  );
+}
+
+/** When Capsule shortens this member's chat before a wake while its cache is still warm. */
+function Shorten({ member: m, shorten: { at, saved, sizes, window, luna, usual = COMPACT.warm }, workspaceId }: { member: Member; shorten: NonNullable<Member["shorten"]>; workspaceId: string }) {
+  const save = useSaveShorten(workspaceId, m.name);
   // Sizes that fit the model and are left out for Luna.
   const without = luna !== undefined && window ? SHORTEN.filter((s) => s <= window * 0.8 && !sizes.includes(s)) : [];
   return (

@@ -33,9 +33,15 @@ The model lists show every provider that is ready, so a team can use one provide
 
 The supervisor adds members when the work needs them, within your limits, and tells you each change in one line. Beyond your limits it asks you once, with one card under **Needs you** that allows or denies the whole change. It needs no card if your newest message to it is a plain order in English, such as "Add two new members on Claude Code with Sonnet 5.6." In a longer message the order must be the first or last paragraph, with no "no" or "not" anywhere and nothing pasted. Anything unclear gets the card.
 
-A member starts with its first job. All members are ordinary Paseo agents. On a member's card you can edit it, deactivate it (its knowledge stays) and activate it again. **Team settings** holds the purpose, your rules, the limits and **Continue after Paseo was closed**.
+A member starts with its first job. A Product member can also be written to before that: open it on the **Team** screen (on a phone, unfold it), write and press **Send**. That message starts its chat, which its assignments then go into. All members are ordinary Paseo agents. On a member's card you can edit it, deactivate it (its knowledge stays) and activate it again. **Team settings** holds the purpose, your rules, the limits and **Continue after Paseo was closed**.
 
-The supervisor keeps what you decided, what each member is good for and what waits in its own store (`.team/seats/supervisor/`). It gets this back after its chat is shortened. Capsule shortens a member's chat before it wakes the member once the chat passes 120k tokens with a warm cache (50k once the cache ran out; 120k for a member on Luna). **Shorten chat at** on the member's card changes the 120k for that member, up to 400k where its model's window allows.
+The supervisor keeps what you decided, what each member is good for and what waits in its own store (`.team/seats/supervisor/`). It gets this back after its chat is shortened. How a chat is shortened depends on the provider:
+
+- **Copilot.** Capsule shortens a member's chat before it wakes the member once the chat passes 120k tokens with a warm cache (50k once the cache ran out; 120k for a member on Luna). **Shorten chat at** on the member's card changes the 120k for that member, up to 400k where its model's window allows.
+- **Claude.** Claude Code shortens its own chat, and Capsule tells it when: at 160k tokens (200k for the Product member where the model can hold that). **Shorten chat at** on the card changes it, from 80k up to 400k where the window allows; **Leave it to Claude Code** sends nothing. If your own Claude Code settings shorten chats earlier, that stays until you pick a size on the card. A running chat gets a new size once it is idle, by a reload. What Capsule tells Claude Code beats your Claude settings files, but the variable `CLAUDE_CODE_AUTO_COMPACT_WINDOW` and company-managed settings beat it. Capsule sees the variable only where Paseo or your Claude settings set it, and does not read company-managed settings. After a shortening, the member gets its open work (the supervisor also its knowledge) from the board again with its next message from the team or when it calls `lookup` or `paseo-ask` (the supervisor: any team tool), not with a message that you write to it yourself. Messages that were already waiting behind the turn in which the chat was shortened all go without it; it comes with the next message prepared after that turn, or with the next such tool call. A shortening in the middle of a turn is noticed when the turn ends.
+- **Codex.** Codex shortens its own chat, near 245k for most models. Capsule offers no size for it.
+
+There is no **Compact** button for Claude or Codex members.
 
 The supervisor can also clone a member for a short task. A setting that is off by default lets a clone change files in its own git branch, which Capsule may then fast-forward into yours.
 
@@ -81,13 +87,17 @@ Do not use **Always allow** in Paseo's own card in the chat. Copilot then stops 
 
 ## Claude Code members
 
+If a Claude chat says that you are not signed in, run `claude auth login`, then send the chat a message.
+
 A member that Capsule starts on a `claude/` model under its rules follows the same rules, in every Claude mode. A tool that Capsule does not know waits for you, and so does starting work with Paseo's own tools. A connector (MCP) tool is judged by its name: one with a neutral name, such as `run_command`, runs without a card even if it changes something, on Claude as on Copilot.
 
 So that every call asks, such a member starts with its own settings: your Claude hooks and mods, and the project's, do not run in it, and your Claude settings files are not changed. Your `deny` rules still apply. A Claude chat from a provider entry under another name has no such settings: its own mode decides what asks, so do not count on Capsule there.
 
-If you move a chat to another provider in Paseo's picker, those settings are lost. Capsule sets them again once the chat is idle (moved to Claude), or sets Auto Accept off (back to Copilot), and meanwhile tells you that it does not see the chat. The turn in which it moves is not checked. A member's card says where Capsule does not see what it does. Capsule is tested with Claude Code 2.1.358, and the card says so if yours is older. Claude members have no **Shorten chat at** or Compact.
+If you move a chat to another provider in Paseo's picker, those settings are lost. Capsule sets them again once the chat is idle (moved to Claude), or sets Auto Accept off (back to Copilot), and meanwhile tells you that it does not see the chat. The turn in which it moves is not checked. A member's card says where Capsule does not see what it does. Capsule is tested with Claude Code 2.1.358, and the card says so if yours is older.
 
-If a Claude chat says that you are not signed in, run `claude auth login`, then send the chat a message.
+## Codex members
+
+Capsule's rules do not check what a Codex member does. In Auto-review nothing reaches Capsule, pushes included. In the other modes you are asked only about what Codex's sandbox stops, and you answer in its chat.
 
 ## Permissions per member
 
@@ -125,7 +135,7 @@ An event that comes during a background job keeps the member locked until you or
 
 ## A member that brings in work
 
-A member that talks with people outside the team can be asked for something that it has no job for. Switch on **May bring in work** on its card: the switch saves at once, and is off by default, except for a Product member. When the supervisor proposes to switch it on or off, or to add a Product member, you get a card with **Allow** and **Deny**. The member then brings the request with the person's words, what is meant, how to tell it is done and the size. It appears on the **Events** page as "product asks: …", with its state. The supervisor has to start it, put it on the backlog or decline it with a reason. The member hears each step. The words are shown as quoted information. Capsule marks words that it recognises as typed by you in that member's chat. The supervisor takes marked words as your decision, unless the member's account of what is meant names somebody else as their source, so for an ordinary go-ahead you need not say yes a second time. Words that are not marked count only as information. Capsule can be wrong: text that you pasted can be marked as yours, and one sentence out of a longer message can be taken for a decision that you did not mean. Marked words never approve a risky action. The switch takes effect when the member's chat is opened again, which Capsule does once it is idle; for a Copilot member, once it also has no open assignment.
+A member that talks with people outside the team can be asked for something that it has no job for. Switch on **May bring in work** on its card: the switch saves at once, and is off by default, except for a Product member. When the supervisor proposes to switch it on or off, or to add a Product member, you get a card with **Allow** and **Deny**. The member then brings the request with the person's words, what is meant, how to tell it is done and the size. It appears on the **Events** page as "product asks: …", with its state. The supervisor has to start it, put it on the backlog or decline it with a reason. The member hears each step. The words are shown as quoted information. Capsule marks words that it recognises as typed by you in that member's chat. A message with a question mark, a colon or a quotation mark anywhere in it is not marked (an apostrophe in a word is fine), so put an instruction in a message of its own. The supervisor takes marked words as your decision, unless the member's account of what is meant names somebody else as their source, so for an ordinary go-ahead you need not say yes a second time. Words that are not marked count only as information. Capsule can be wrong: text that you pasted can be marked as yours, and one sentence out of a longer message can be taken for a decision that you did not mean. Marked words never approve a risky action. The switch takes effect when the member's chat is opened again, which Capsule does once it is idle; for a Copilot member, once it also has no open assignment.
 
 ## The Team screen
 

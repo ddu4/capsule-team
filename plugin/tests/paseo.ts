@@ -14,12 +14,14 @@ import { cover, emptyUsed, tally } from "../server/core/used.ts";
 import { eventsDir } from "../server/event-store.ts";
 import { readLedger } from "../server/metrics.ts";
 import { told } from "../server/told.ts";
-import { createTeam } from "../server/team.ts";
+import { createTeam, claudeSettings } from "../server/team.ts";
 import { teamTools } from "../server/tools.ts";
 import { Watch } from "../server/watch.ts";
 import { EARLIER_ID, IDENTITY } from "../shared/team.ts";
 import { tmpdir, write } from "./core/helpers/teamkit.ts";
 
+/** The start options of a Claude member as it starts on a model whose window is not known: Capsule's rules and the usual size. */
+export const CLAUDE_STARTED = { extraArgs: { settings: claudeSettings(true, 193_000)! } };
 /** Sets what the team has used just now, for tests of its budget. */
 export function spender(t: TestContext, root: string) {
   const home = process.env.COPILOT_HOME;

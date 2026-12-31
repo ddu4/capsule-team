@@ -1276,11 +1276,12 @@ export class Compactor {
 }
 
 /** The member's open work: for a seat the assignments as it received them, for the supervisor the board. */
-function openWork(board: Board, me: Identity, session: string, text: string): string[] {
+export function openWork(board: Board, me: Identity, session: string, text: string): string[] {
   const rows = board.open().filter((r) => me.role === "supervisor" || (r.seat === me.seat && r.status !== "reported" && !isWaiting(r.status)));
   const short = () => rows.map((r) => `- ${r.id} ${r.seat} [${r.status}]: ${r.summary}`);
   if (me.role === "supervisor") return short();
-  const log = tryEvents(session);
+  // Without a session there is no log of what was received.
+  const log = session ? tryEvents(session) : undefined;
   if (!log) return short();
   // Message by message: all of them joined can be longer than a string may be.
   const said = log.events.filter((e) => e.type === "user.message").map((e) => String(e.data.content));

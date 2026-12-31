@@ -4,19 +4,19 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
 import { everything } from "./backlog.ts";
-import { lastEntry, markResumed, overtaken } from "./compaction.ts";
+import { lastEntry, markResumed, openWork, overtaken } from "./compaction.ts";
 import type { Board } from "./core/board.ts";
 import { writeTextAtomic } from "./core/kn.ts";
 import { readJson } from "./files.ts";
 import { readPage } from "./timeline.ts";
-import { ASK_AGAIN, ASK_KNOWLEDGE, LATE_KNOWLEDGE, lateKnowledge, newInstructions, roleOf, SKILLS_GONE, standingRole } from "./instructions.ts";
+import { afterShortening, ASK_AGAIN, ASK_KNOWLEDGE, LATE_KNOWLEDGE, lateKnowledge, newInstructions, roleOf, SHORTENED, SKILLS_GONE, standingRole } from "./instructions.ts";
 import { owedSkills, oweSkills, retiredAt } from "./skills.ts";
 import { staffNotes } from "./staff.ts";
 import { loaded, readStore } from "./supervisor.ts";
 import { openTeam, paseoLocal, type Identity, type PaseoLocal } from "./team.ts";
 
-/** .team/run/instructions.json, by member. `role` is a fingerprint of the text. A member without one gets the text once. */
-type Told = Record<string, { agent: string; role: string; at: string }>;
+/** .team/run/instructions.json, by member. `role` is a fingerprint of the text. A member without one gets the text once. `shortened`: the last shortening that was seen; `work`: its open work is still to be sent. */
+type Told = Record<string, { agent: string; role: string; at: string; shortened?: string; work?: boolean }>;
 const file = (board: Board) => join(board.team, "run", "instructions.json");
 const print = (role: string) => createHash("sha256").update(role).digest("hex").slice(0, 16);
 
@@ -39,18 +39,25 @@ export function promptRole(board: Board, me: Identity, agentId: string): string 
 /**
  * After a turn: if the provider shortened the chat since the role was last sent in it, the role is due again with the next message.
  * Not where the system prompt holds today's role. A provider that shows no shortening in the timeline (Copilot, which keeps every user message) is left as it was.
+ * With `shortens` (Claude Code, which shortens in mid-work by itself), the open work is due again after each shortening: the summary may be out of date.
  */
-export async function roleAfterTurn(paseo: PaseoApi, board: Board, me: Identity, agentId: string): Promise<void> {
+export async function roleAfterTurn(paseo: PaseoApi, board: Board, me: Identity, agentId: string, shortens = false): Promise<void> {
   const role = roleOf(board, me);
   const known = readJson<Told>(file(board), {})[me.seat];
-  if (!role || known?.agent !== agentId || !known.role || inPrompt.get(agentId) === print(role)) return;
+  if (!role || known?.agent !== agentId) return;
+  const again = !!known.role && inPrompt.get(agentId) !== print(role);
+  if (!again && !shortens) return;
   const page = await readPage(paseo.agents.ref(agentId).timeline, { direction: "tail", limit: 300 });
-  const since = Date.parse(known.at);
-  if (!page.entries.some(({ item, timestamp }) => item.type === "compaction" && item.status === "completed" && Date.parse(timestamp) > since)) return;
-  if (inPrompt.has(agentId)) older.add(agentId);
+  const at = page.entries.findLast(({ item }) => item.type === "compaction" && item.status === "completed")?.timestamp;
+  if (!at) return;
+  const forRole = again && Date.parse(at) > Date.parse(known.at), forWork = shortens && Date.parse(at) > Date.parse(known.shortened ?? known.at);
+  if (!forRole && !forWork) return;
+  if (forRole && inPrompt.has(agentId)) older.add(agentId);
   const all = readJson<Told>(file(board), {});
   // Only the record that was looked at: a role sent meanwhile is after the shortening.
-  if (openTeam(join(board.team, "..")) && all[me.seat]?.at === known.at) writeTextAtomic(file(board), JSON.stringify({ ...all, [me.seat]: { ...all[me.seat], role: "" } } satisfies Told, null, 1));
+  if (openTeam(join(board.team, "..")) && all[me.seat]?.at === known.at) {
+    writeTextAtomic(file(board), JSON.stringify({ ...all, [me.seat]: { ...all[me.seat], ...(forRole ? { role: "" } : {}), ...(forWork ? { shortened: at, work: true } : {}) } } satisfies Told, null, 1));
+  }
 }
 
 /** Members to whom a message is on its way: whether it arrives is not known yet, and nothing else should carry the same text. */
@@ -60,8 +67,11 @@ export function claim(agentId: string) {
   return () => { claimed.delete(agentId); };
 }
 
-/** The instructions to add to what the member gets next, if it has others than today's. Call `sent` once they went out, so that a failed message is made up for by the next. */
-export function news(board: Board, me: Identity, agentId: string): { text: string; sent: () => void } | undefined {
+/**
+ * The instructions to add to what the member gets next, if it has others than today's, or its chat was shortened. Call `sent` once they went out,
+ * so that a failed message is made up for by the next. `onlyWork`: nothing in it is new to the member.
+ */
+export function news(board: Board, me: Identity, agentId: string): { text: string; sent: () => void; onlyWork: boolean } | undefined {
   const role = roleOf(board, me);
   if (!role || claimed.has(agentId)) return;
   const known = readJson<Told>(file(board), {})[me.seat];
@@ -75,15 +85,23 @@ export function news(board: Board, me: Identity, agentId: string): { text: strin
   const late = me.role === "supervisor" && overtaken(root, agentId);
   const changed = late || !(known?.agent === agentId && known.role === print(role) && !again);
   const skills = owedSkills(board, me.seat);
-  if (!changed && !note && !ask && !skills) return;
+  const work = known?.agent === agentId && !!known.work;
+  if (!changed && !note && !ask && !skills && !work) return;
   const sent = changed ? told(board, me, agentId) : undefined;
+  const fromBoard = work ? afterShortening(me.seat, openWork(board, me, "", ""), me.role === "supervisor" ? loaded(board) : undefined) : "";
   // The instructions stand last: `unsay` reads them from there.
-  return { text: [note, skills?.text, late ? lateKnowledge(loaded(board)) : "", ask ? ASK_KNOWLEDGE : "", changed ? newInstructions(me.seat, role, goneNote(board, me)) : ""].filter(Boolean).join("\n\n"),
+  return { text: [note, skills?.text, late ? lateKnowledge(loaded(board)) : "", ask ? ASK_KNOWLEDGE : "", fromBoard, changed ? newInstructions(me.seat, role, goneNote(board, me)) : ""].filter(Boolean).join("\n\n"),
+    onlyWork: !changed && !note && !ask && !skills,
     sent: () => {
       // Before `told`, so that the role is not sent once more as older than this.
       if (late && openTeam(root)) markResumed(root, agentId);
+      if (work) due(board, me.seat, agentId, false);
       sent?.(); skills?.sent(); notes.sent(); if (ask) noteAsked(board);
     } };
+}
+function due(board: Board, seat: string, agentId: string, work: boolean) {
+  const all = readJson<Told>(file(board), {});
+  if (all[seat]?.agent === agentId && openTeam(join(board.team, ".."))) writeTextAtomic(file(board), JSON.stringify({ ...all, [seat]: { ...all[seat], work } } satisfies Told, null, 1));
 }
 
 /** A new team has nothing to write down. An older one is asked once: `paseo.asked_knowledge` says that it was. */
@@ -111,7 +129,7 @@ export function noteAsked(board: Board, asked = true) {
 }
 
 /** How the part that `news` adds to a message begins, if all of it is due again once taken back. A staff notice is not. */
-const UNSAYABLE = ["Your team skills changed:\n", LATE_KNOWLEDGE, ASK_KNOWLEDGE, "[new instructions] [capsule → "];
+const UNSAYABLE = ["Your team skills changed:\n", LATE_KNOWLEDGE, ASK_KNOWLEDGE, SHORTENED, "[new instructions] [capsule → "];
 
 /** The member's role is due again with its next message. */
 export function unsaid(board: Board, seat: string, agentId: string) {
@@ -137,6 +155,7 @@ export function unsay(board: Board, me: Identity, agentId: string, texts: readon
   }
   const lists = texts.flatMap((t) => [...t.matchAll(/^Your team skills changed:\n((?:- .*(?:\n|$))+)/gm)].map((m) => m[1]));
   oweSkills(board, me.seat, lists.flatMap((list) => [...list.matchAll(/^- ([^:\n]+):/gm)].map((m) => m[1])));
+  if (texts.some((t) => t.includes(`${SHORTENED}${me.seat}]`))) due(board, me.seat, agentId, true);
   if (me.role !== "supervisor") return;
   if (texts.some((t) => t.includes(LATE_KNOWLEDGE))) markResumed(join(board.team, ".."), agentId, false);
   if (texts.some((t) => t.includes(ASK_KNOWLEDGE))) noteAsked(board, false);
@@ -157,6 +176,9 @@ function note(board: Board, me: Identity, agentId: string, role: string) {
   try {
     if (!openTeam(join(board.team, ".."))) return;
     mkdirSync(dirname(file(board)), { recursive: true });
-    writeTextAtomic(file(board), JSON.stringify({ ...readJson<Told>(file(board), {}), [me.seat]: { agent: agentId, role: print(role), at: new Date().toISOString() } } satisfies Told, null, 1));
+    const all = readJson<Told>(file(board), {}), was = all[me.seat]?.agent === agentId ? all[me.seat] : undefined;
+    // A role that goes out says nothing of the open work: what was seen and is owed of a shortening stays.
+    const shortening = was ? { shortened: was.shortened ?? was.at, ...(was.work ? { work: true } : {}) } : {};
+    writeTextAtomic(file(board), JSON.stringify({ ...all, [me.seat]: { ...shortening, agent: agentId, role: print(role), at: new Date().toISOString() } } satisfies Told, null, 1));
   } catch (e) { console.error("[capsule] could not record who has the new instructions:", e); }
 }

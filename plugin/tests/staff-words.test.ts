@@ -7,6 +7,7 @@ import { answerStaff, changeByUser, isInactive, staffCard, staffState } from "..
 import { needsUser } from "../server/asks.ts";
 import { openTeam } from "../server/team.ts";
 import { staffLine, staffWhy } from "../client/staff-card.ts";
+import { staffedLine } from "../shared/team.ts";
 import { settle, setUp } from "./paseo.ts";
 
 const SONNET = "claude/claude-sonnet-5-6";
@@ -190,6 +191,15 @@ test("the card's top line says once why all of it needs the user, and each chang
   const product = await cardOf(false, { action: "add", kind: "product", member: "pm", subject: "users", model: "copilot/m", brings_work: true });
   assert.equal(product.why, "Only you can say whether pm may bring in work.");
   assert.deepEqual(product.lines, ["Add pm · copilot/m · may bring in work"]);
+});
+
+test("a notice about a new member names the model and says the folders in words, also a stored one", () => {
+  const names = (id: string) => ({ "claude/claude-haiku-5-5": "Claude Haiku 5.5" })[id];
+  const shown = (line: string) => staffedLine(line, names);
+  assert.equal(shown("The supervisor added shop-keeper on claude/claude-haiku-5-5, for **: the shop needs one"), "The supervisor added shop-keeper on Claude Haiku 5.5, for all files: the shop needs one");
+  assert.equal(shown("You added api on copilot/m, for src/api/**, docs/**, !docs/old/**, a.md, src/**/*.ts (lib/** taken over from web): because **"),
+    "You added api on m, for the src/api folder, the docs folder, not the docs/old folder, a.md, src/**/*.ts (the lib folder taken over from web): because **");
+  for (const other of ["The supervisor changed api: folders: **: because", "The supervisor deactivated api: done"]) assert.equal(shown(other), other);
 });
 
 test("the card is there after a reload, and one code each in one message still counts", async (t) => {

@@ -3,7 +3,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PaseoAgent, PaseoApi } from "@getpaseo/client";
-import { shownName } from "../shared/team.ts";
+import { CODEX_UNCHECKED, shownName } from "../shared/team.ts";
 import type { Approvals } from "./approvals.ts";
 import type { Compactor } from "./compaction.ts";
 import type { Board } from "./core/board.ts";
@@ -14,7 +14,8 @@ import { agentModeOf, changeEntry, entryOf, MODAL, neverAsks, pickedMode, pickin
 import { answered } from "./queue.ts";
 import { readPage } from "./timeline.ts";
 import { keepProvider } from "./staff.ts";
-import { agentOf, autoAccepts, CLAUDE_OPTIONS, hasClaudeRules, identityOf, OPENING, openTeam, paseoLocal } from "./team.ts";
+import { agentOf, autoAccepts, claudeSettings, hasClaudeRules, identityOf, OPENING, openTeam, paseoLocal, windowOf } from "./team.ts";
+import { claudeShortenOf, ownModel } from "./shorten.ts";
 import { roleReopened, unsaid } from "./told.ts";
 
 /**
@@ -284,19 +285,25 @@ export async function keepSafe({ paseo, compactor, approvals, changed, setMode }
     }
     if (agent.provider !== "claude") {
       // Also after a failed delivery: the next look finds `unsent`.
-      if (moved) await tell("untested", `Capsule may not see what ${who} does`, `Its chat was moved to ${agent.provider} in Paseo, which Capsule is not tested with: pushes and deploys may not wait for you. Move it back to Copilot or Claude in Paseo's picker.`);
+      if (moved) await tell("untested", `Capsule may not see what ${who} does`, agent.provider === "codex"
+        ? `Its chat was moved to Codex in Paseo. ${CODEX_UNCHECKED} Move it back to Copilot or Claude in Paseo's picker.`
+        : `Its chat was moved to ${agent.provider} in Paseo, which Capsule is not tested with: pushes and deploys may not wait for you. Move it back to Copilot or Claude in Paseo's picker.`);
       return;
     }
     const choice = entry.choice;
+    // What "Shorten chat at" gives the chat now.
+    const window = claudeShortenOf(root, name, ownModel(compactor, root, agent), sessionId).claude.window;
     // Whether the chat's start options and mode are those of what the user picked.
     const optioned = (a: PaseoAgent) => hasClaudeRules(a) !== !!choice;
     const mode = choice?.mode ?? (entry.pending ? "default" : undefined);
     const inMode = (a: PaseoAgent) => !entry.pending || !mode || a.currentModeId === mode;
-    if (optioned(agent) && inMode(agent)) {
+    const ready = optioned(agent) && inMode(agent);
+    // A chat that is only to take another window says nothing and holds nothing: it is left as it is until it can.
+    const resize = `${session}:window:${window}`;
+    if (ready) {
       arrived();
-      return;
-    }
-    if (settled.has(session)) return;
+      if (windowOf(agent) === window || (failures.get(resize) ?? 0) >= TRIES) return;
+    } else if (settled.has(session)) return;
     // Where nothing tells this chat from the one before, "set" may be about that one.
     if (!distinct && chat.told === `${session}:set`) delete chat.told;
 
@@ -340,8 +347,26 @@ export async function keepSafe({ paseo, compactor, approvals, changed, setMode }
       return holding && !(await onItsWay()) && resting();
     };
 
-    const { settings: ours, ...rest } = (agent.options?.extraArgs as { settings?: unknown } | undefined) ?? {};
-    const extraArgs = choice ? (Object.keys(rest).length ? rest : null) : { ...rest, ...CLAUDE_OPTIONS.extraArgs };
+    const { settings: _, ...rest } = (agent.options?.extraArgs as { settings?: unknown } | undefined) ?? {};
+    const settings = claudeSettings(!choice, window);
+    const extraArgs = settings ? { ...rest, settings } : Object.keys(rest).length ? rest : null;
+    if (ready) {
+      try {
+        if (!(await resting())) return;
+        try {
+          await answered(paseo.agents.ref(agentId).setOptions({ extraArgs }));
+        } catch (e) {
+          if (MOVING.test((e as Error).message) || !(await mayReload())) return;
+          await answered(paseo.agents.ref(agentId).reload());
+          roleReopened(agentId);
+          await answered(paseo.agents.ref(agentId).setOptions({ extraArgs }));
+        }
+      } catch (e) {
+        failures.set(resize, (failures.get(resize) ?? 0) + 1);
+        console.error(`[capsule] the chat of ${name} could not be given its size:`, e);
+      }
+      return;
+    }
     let failed: unknown;
     try {
       if (!(await resting())) return wait();

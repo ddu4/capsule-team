@@ -1,10 +1,10 @@
 import { usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { Dots } from "./working";
-import { denialFor, offersCompact, memberLabel, shownName, compactMember, setStanding, answerSkip, answerStaffCard, answerTrigger, continueTeam, type Assignment, type Boundary, type GateLine, type SkipRequest, type Compaction, type Member, type PendingRequest, type Roster, type TriggerRequest, type StaffCard } from "../shared/team";
+import { denialFor, offersCompact, memberLabel, shownName, compactMember, setStanding, answerSkip, answerStaffCard, answerTrigger, continueTeam, type Assignment, type Boundary, type GateLine, type SkipRequest, type Compaction, type Member, type PendingRequest, type Roster, type TriggerRequest, type StaffCard, writeFirst, FIRST_MAX } from "../shared/team";
 import { updated, version } from "../shared/version";
 import { runningLine } from "./about";
 import { MemberCard, Row } from "./member-card";
@@ -19,11 +19,12 @@ import { Questions } from "./questions";
 import { BudgetBar, BudgetCard } from "./budget";
 import { SkillsRow } from "./skills-view";
 import { foldOpen, foldToSave, teamProblems, viewSettings, worthKnowing, type FoldName } from "./skills.ts";
+import { staffedLine } from "../shared/team";
 import { assignmentState, quiet, toneOf } from "./states.ts";
-import { doing, finishedBy, questionCard } from "./status.ts";
+import { doing, DRAFT_LABEL, draftLine, finishedBy, questionCard } from "./status.ts";
 import { TeamColors, Tile } from "./tile";
 import { TrackingLine, TrackingPage } from "./tracking-page";
-import { ago, Badge, Button, Card, errorText, Fold, Link, Rich, Section, T, useColor, useUi } from "./ui";
+import { ago, Badge, Button, Card, errorText, Fold, Input, Link, Rich, Section, T, useColor, useUi } from "./ui";
 import { DecidesCard, Judged } from "./decides";
 
 const tokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
@@ -48,6 +49,7 @@ export function RosterView({ roster, openAgent, onSkills, beside, onPage, onSett
   const inactive = roster.members.filter((m) => m.status === "inactive");
   const [showInactive, setShowInactive] = useState(false);
   const count = roster.tracking ?? roster.knows;
+  const models = useModels().data;
   const supervisor = roster.members.find((m) => m.name === "supervisor")?.agentId;
   const toSupervisor = supervisor && (split || openAgent) ? () => { if (!split) return openAgent!(supervisor); setSelected("supervisor"); if (beside) onPage(null); } : undefined;
   const question = questionCard(roster);
@@ -84,7 +86,7 @@ export function RosterView({ roster, openAgent, onSkills, beside, onPage, onSett
       {roster.staffed ? (
         <View style={{ flexDirection: "row", gap: 10 }}>
           <View style={{ paddingTop: 2 }}><Icon name="UserPlus" size={16} color={theme.colors.foregroundMuted} /></View>
-          <View style={{ flex: 1, minWidth: 0 }}><T>{`${roster.staffed.line.replace(/[.\s]*$/, "")}. `}<T size="sm" tone="muted">{ago(roster.staffed.at)}</T></T></View>
+          <View style={{ flex: 1, minWidth: 0 }}><T>{`${staffedLine(roster.staffed.line, (id) => models?.byId.get(id)?.label).replace(/[.\s]*$/, "")}. `}<T size="sm" tone="muted">{ago(roster.staffed.at)}</T></T></View>
         </View>
       ) : null}
       {trouble.files ? <T tone={toneOf("waiting")}>{trouble.files}</T> : null}
@@ -125,7 +127,7 @@ export function RosterView({ roster, openAgent, onSkills, beside, onPage, onSett
         {beside === "tracking" && count ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20 }}><TrackingPage roster={roster} onBack={() => onPage(null)} /></ScrollView>
           : beside === "events" ? <ScrollView key="events" keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, width: "100%", maxWidth: 820 }}><EventsScreen key={roster.workspaceId} roster={roster} onBack={() => onPage(null)} /></ScrollView>
           : beside === "metrics" && roster.metrics ? <ScrollView key="metrics" contentContainerStyle={{ padding: 20, width: "100%", maxWidth: 820 }}><MetricsScreen key={roster.workspaceId} roster={roster} onBack={() => onPage(null)} /></ScrollView>
-          : chat ? <AgentChat key={chat} agentId={chat} /> : <View style={{ padding: 24 }}><T tone="muted">{`${selected} has no chat yet. It starts with its first assignment.`}</T></View>}
+          : chat ? <View style={{ flex: 1, minHeight: 0 }}><Unsent key={chat} member={roster.members.find((m) => m.name === selected)!} workspaceId={roster.workspaceId} /><AgentChat key={`chat-${chat}`} agentId={chat} /></View> : <NoChat member={roster.members.find((m) => m.name === selected)} workspaceId={roster.workspaceId} />}
       </View>
     </View>
     </TeamColors.Provider>
@@ -397,7 +399,62 @@ function MemberRow({ member: m, now, roster, selected, layer, onPress, onOpen }:
   );
 }
 
+const writable = (m: Member) => m.kind === "product" && !m.copy && m.status !== "inactive" && !m.agentId;
+/** Kept while the box is away, as it is while the chat is being started. */
+const drafts = new Map<string, string>();
+
+function NoChat({ member: m, workspaceId }: { member?: Member; workspaceId: string }) {
+  if (!m) return null;
+  return (
+    <View style={{ padding: 24, maxWidth: 620 }}>
+      {writable(m) ? <WriteFirst key={m.name} member={m} workspaceId={workspaceId} />
+        : <T tone="muted">{`${m.name} has no chat yet.${m.role === "seat" && m.status !== "inactive" ? " It starts with its first assignment: ask the supervisor." : ""}`}</T>}
+    </View>
+  );
+}
+
+function WriteFirst({ member: m, workspaceId }: { member: Member; workspaceId: string }) {
+  const key = `${workspaceId}\0${m.name}`;
+  const [words, setWords] = useState(drafts.get(key) ?? "");
+  const toast = useToast();
+  const queries = useQueryClient();
+  const run = useRpc(writeFirst);
+  const send = useMutation({
+    mutationKey: ["capsule-write", key],
+    mutationFn: (text: string) => run({ workspaceId, member: m.name, words: text }),
+    onSuccess: () => { drafts.delete(key); setWords(""); },
+    onError: (e) => toast.error(errorText(e)),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+  });
+  const over = words.trim().length - FIRST_MAX;
+  return (
+    <View style={{ gap: 8 }}>
+      <T tone="muted">{`${m.name} has no chat yet. Your message starts it.`}</T>
+      <Input label={`Message to ${m.name}`} multiline autoCapitalize="sentences" autoCorrect value={words} editable={!send.isPending} onChangeText={(text) => { drafts.set(key, text); setWords(text); }} />
+      {over > 0 ? <T size="sm" tone="warning">{`Too long by ${over.toLocaleString("en-US")} characters: a first message takes ${FIRST_MAX.toLocaleString("en-US")}. Send the rest in the chat.`}</T> : null}
+      <View style={{ flexDirection: "row" }}><Button kind="primary" label="Send" busy={send.isPending} disabled={!words.trim() || over > 0} onPress={() => send.mutate(words.trim())} /></View>
+    </View>
+  );
+}
+
+/** A first message still typed here once the member has a chat: another start came first, or the send was not confirmed. */
+function Unsent({ member: m, workspaceId }: { member: Member; workspaceId: string }) {
+  const key = `${workspaceId}\0${m.name}`;
+  const [, setTyped] = useState("");
+  const sending = useIsMutating({ mutationKey: ["capsule-write", key] });
+  const words = drafts.get(key);
+  if (!words?.trim() || sending) return null;
+  return (
+    <View style={{ gap: 8, padding: 12 }}>
+      <T size="sm" tone="warning">{draftLine(m.name)}</T>
+      <Input label={DRAFT_LABEL} multiline value={words} onChangeText={(text) => { drafts.set(key, text); setTyped(text); }} />
+      <View style={{ flexDirection: "row" }}><Button kind="plain" label="Discard" onPress={() => { drafts.delete(key); setTyped(words); }} /></View>
+    </View>
+  );
+}
+
 function Details({ member: m, roster, onOpen }: { member: Member; roster: Roster; onOpen?: () => void }) {
+  const split = hasSideBySide(useUi().compact);
   const rows: [string, string | null | false][] = [
     ["Context", m.contextUsed && m.status !== "inactive" ? `${tokens(m.contextUsed)}${m.contextMax ? ` of ${tokens(m.contextMax)}` : ""} tokens` : null],
     ["Learned", m.role === "seat" && !m.copy && `${m.knowledge} saved`],
@@ -408,6 +465,8 @@ function Details({ member: m, roster, onOpen }: { member: Member; roster: Roster
   ];
   const extra = (
     <>
+      {!split && writable(m) ? <WriteFirst member={m} workspaceId={roster.workspaceId} /> : null}
+      {!split && m.agentId ? <Unsent member={m} workspaceId={roster.workspaceId} /> : null}
       {rows.map(([label, value]) => (value ? <Row key={label} label={label}>{value}</Row> : null))}
       {roster.boundaries.filter((b) => b.seats.includes(m.name)).map((b) => <BoundaryLine key={b.seats.join()} boundary={b} other={b.seats.find((s) => s !== m.name)!} members={roster.members} />)}
     </>

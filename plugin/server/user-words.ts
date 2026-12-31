@@ -13,11 +13,17 @@ const plain = (text: string) => !NOT_TYPED.test(text.replace(APOSTROPHE, ""));
 /** The words, plain themselves, stand in a plainly typed message of the user. */
 const own = (text: string, words: string) => saidIn(text, words, true) !== undefined && plain(text) && plain(words);
 
-/** The user's newest message in this chat that says `words` itself, among the last 500 entries, and its day (YYYY-MM-DD); undefined where that is not certain. */
-export async function userMessage(paseo: PaseoApi, agentId: string, words: string): Promise<{ day: string; message: string } | undefined> {
+const dayOf = (at: number) => new Date(at).toLocaleDateString("sv-SE");
+
+/**
+ * The user's newest message in this chat that says `words` itself, among the last 500 entries, and its day (YYYY-MM-DD); undefined where that is not certain.
+ * `opening`: what the user typed to start the chat, which stands in its first message behind Capsule's text.
+ */
+export async function userMessage(paseo: PaseoApi, agentId: string, words: string, opening?: { words: string; at: string }): Promise<{ day: string; message: string } | undefined> {
   const page = await readPage(paseo.agents.ref(agentId).timeline, { direction: "tail", limit: 500 }).catch(() => null);
   const found = page?.entries.findLast(({ item }) => item.type === "user_message" && !NOT_THE_USER.test(item.text)
     && !isOwnMessage(item.messageId) && !isOwnMessage((item as { clientMessageId?: string }).clientMessageId) && own(item.text, words));
   const at = found ? Date.parse(found.timestamp) : NaN;
-  return found?.item.type !== "user_message" || Number.isNaN(at) ? undefined : { day: new Date(at).toLocaleDateString("sv-SE"), message: found.item.text };
+  if (!found && opening && own(opening.words, words)) return { day: dayOf(Date.parse(opening.at)), message: opening.words };
+  return found?.item.type !== "user_message" || Number.isNaN(at) ? undefined : { day: dayOf(at), message: found.item.text };
 }

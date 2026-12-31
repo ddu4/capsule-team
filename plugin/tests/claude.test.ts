@@ -11,7 +11,7 @@ import { describe, judge } from "../server/rules.ts";
 import { CLAUDE_OPTIONS, createTeam } from "../server/team.ts";
 import { queuedAs } from "../server/told.ts";
 import { denialFor, IDENTITY } from "../shared/team.ts";
-import { setUp, type Agent } from "./paseo.ts";
+import { CLAUDE_STARTED, setUp, type Agent } from "./paseo.ts";
 import { tmpdir } from "./core/helpers/teamkit.ts";
 
 let calls = 0;
@@ -130,12 +130,12 @@ test("Allow and Deny answer a Claude request, and a denial reaches Claude once w
 test("Claude members start with the options that make every call ask, Copilot members without them", async (t) => {
   const x = await team(t);
   assert.deepEqual(JSON.parse(CLAUDE_OPTIONS.extraArgs.settings), { disableAllHooks: true, permissions: { ask: ["*"], deny: ["mcp__paseo__create_heartbeat", "mcp__paseo__create_schedule", "CronCreate"] }, sandbox: { autoAllowBashIfSandboxed: false } });
-  for (const seat of ["supervisor", "api"]) assert.deepEqual(x.seat(seat).config.config.options, CLAUDE_OPTIONS, seat);
+  for (const seat of ["supervisor", "api"]) assert.deepEqual(x.seat(seat).config.config.options, CLAUDE_STARTED, seat);
   await x.call(x.seat("supervisor"), "staff", { action: "add", member: "docs", folders: ["docs/**"], model: "claude/m", reason: "docs" });
   await x.call(x.seat("supervisor"), "assign", { seat: "docs", summary: "x", ask: "y" });
-  assert.deepEqual(x.seat("docs").config.config.options, CLAUDE_OPTIONS);
+  assert.deepEqual(x.seat("docs").config.config.options, CLAUDE_STARTED);
   await x.call(x.seat("supervisor"), "assign", { seat: "api", summary: "Review", ask: "Read api/a.ts", clone: true });
-  assert.deepEqual(x.seat("api-clone1").config.config.options, CLAUDE_OPTIONS);
+  assert.deepEqual(x.seat("api-clone1").config.config.options, CLAUDE_STARTED);
   await x.call(x.seat("supervisor"), "assign", { seat: "web", summary: "x", ask: "y" });
   assert.deepEqual(x.seat("web").config.config.options, { auto_accept: false });
   assert.match(x.sent.find((s) => s.to === "api")!.text, /mcp__paseo__report once[\s\S]*with TaskStop, not kill/);

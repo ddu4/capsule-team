@@ -1,5 +1,5 @@
 // The models of every provider Paseo lists, and what the screens say about each provider.
-import type { Sight } from "../shared/team";
+import { CODEX_UNCHECKED, type Sight } from "../shared/team.ts";
 import type { ProviderMode } from "./permissions.ts";
 import type { Option } from "./ui";
 
@@ -85,8 +85,26 @@ export const HOOKS = "Your own Claude hooks do not run in this member, so that C
 const oldClaude = (version?: string | null) => !!version && older(version, CLAUDE_TESTED);
 const versionLine = (version?: string | null): Line[] => (oldClaude(version)
   ? [{ text: `Capsule is tested with Claude Code ${CLAUDE_TESTED}, not with your older ${version}: a member may act without Capsule seeing it.`, warn: true }] : []);
-const untested = (model: string): Line => ({ text: `Capsule is not tested with ${providerName(providerOf(model))}: this member may act without Capsule seeing it, and pushes may not wait for you.`, warn: true });
+const untested = (model: string): Line => ({ text: providerOf(model) === "codex" ? CODEX_UNCHECKED : `Capsule is not tested with ${providerName(providerOf(model))}: this member may act without Capsule seeing it, and pushes may not wait for you.`, warn: true });
 const skillsLine = (model: string, skills: number): Line[] => (skills && providerOf(model) !== "copilot" ? [{ text: "This member does not load its team skills by itself. Only Copilot members do." }] : []);
+
+/** On the card of a Codex member, which gets no size. Codex shortens at 90% of the model's window, and Paseo reports 95% of that window as `max`. */
+export const codexShortens = (max: number | null) => `Codex shortens this chat by itself${max ? ` near ${Math.round((max / 0.95) * 0.9 / 1000)}k` : ", near 245k for most models"}. Capsule offers no size for it.`;
+
+/** The one line under a Claude member's size, if any: what keeps the choice from being what applies. */
+export function claudeNote(name: string, c: { own?: boolean; yours?: number; larger?: boolean; env?: boolean; off?: boolean; waits?: boolean }): string {
+  if (c.off) return `Automatic shortening is off in your Claude Code settings, so ${c.own ? "this chat is not shortened by itself" : "this size has no effect"}.`;
+  if (c.env) return "CLAUDE_CODE_AUTO_COMPACT_WINDOW is set on this computer. It decides, not this choice.";
+  if (c.waits) return `Applies once ${name} is idle.`;
+  if (c.yours !== undefined) return `Your own Claude Code setting shortens chats at about ${Math.round(c.yours / 1000)}k, so that applies here. Pick a size to use another one for this member.`;
+  return c.larger ? "Your own Claude Code setting is larger. It still applies outside this team." : "";
+}
+
+/** On a Claude clone's card, which only shows what its member's choice gives: the row, and the line under it if any. */
+export function cloneShorten(name: string, of: { name: string; model: string }, at: number, c: Parameters<typeof claudeNote>[1]): { row: string; note: string } {
+  const what = c.own ? "Left to Claude Code" : c.yours !== undefined ? `About ${Math.round(c.yours / 1000)}k, your own Claude Code setting` : `${at / 1000}k`;
+  return { row: `${what}.${providerOf(of.model) === "claude" ? ` It follows ${of.name}'s choice.` : ""}`, note: claudeNote(name, { ...c, yours: undefined }) };
+}
 
 /** Under a picked model: what differs from Copilot. The hooks stand under Permissions. */
 export function modelLines(model: string, { version, skills = 0 }: { version?: string | null; skills?: number } = {}): Line[] {

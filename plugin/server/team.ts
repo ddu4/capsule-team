@@ -21,7 +21,7 @@ import { chatDue } from "./requests.ts";
 import { decidesState, setDecides } from "./decide-setting.ts";
 import { installedSkills, installSkills, skillProblems, skillsOf } from "./skills.ts";
 import { answered, sending, WAIT } from "./queue.ts";
-import { ownModel, shortenOf } from "./shorten.ts";
+import { claudeShortenOf, ownModel, shortenOf } from "./shorten.ts";
 import { busy, isInactive, MEMBERS, staffLog, staffNotes, started, syncModel } from "./staff.ts";
 import { treeWorkspace } from "./trees.ts";
 import { checkGiven, planGive } from "./skill-edit.ts";
@@ -44,7 +44,7 @@ const asIdentity = (value: unknown): Identity | undefined => {
 export const identityOf = (metadata: Record<string, unknown> | null | undefined): Identity | undefined => asIdentity(metadata?.[IDENTITY]) ?? asIdentity(metadata?.[EARLIER_ID]);
 
 /** What the plugin adds to team.local.json. Everything else there is Capsule's. */
-export type PaseoLocal = { workspace_id: string; /** See format.ts. A file may have none. */ format?: number; /** The supervisor was asked, or had nothing to be asked, to write down what it knows (told.ts). */ asked_knowledge?: boolean; /** How often a close asked again. */ knowledge_asks?: number; /** Always empty, for a reader that requires it. A file may also have may_read and approval. */ read_folders?: string[]; /** What the user allowed for good, see standing.ts. */ standing?: Standing[]; nothing_learned?: Record<string, string>;
+export type PaseoLocal = { workspace_id: string; /** See format.ts. A file may have none. */ format?: number; /** The supervisor was asked, or had nothing to be asked, to write down what it knows (told.ts). */ asked_knowledge?: boolean; /** By member: the chat the user started by writing on the Team screen, and the words. */ opened?: Record<string, { agent: string; words: string; at: string }>; /** How often a close asked again. */ knowledge_asks?: number; /** Always empty, for a reader that requires it. A file may also have may_read and approval. */ read_folders?: string[]; /** What the user allowed for good, see standing.ts. */ standing?: Standing[]; nothing_learned?: Record<string, string>;
   /** By assignment: files outside the seat's folders that it may edit until the assignment closes. */
   extra_files?: Record<string, string[]>;
   /** By assignment: how often it was sent, how thorough the answer must be, and where HEAD was when it was first sent. */
@@ -215,7 +215,21 @@ export const CLAUDE_OPTIONS = { extraArgs: { settings: JSON.stringify({ disableA
   // A team watches with Capsule's triggers. A denied tool is not offered to the model, so no card of Paseo's can stand beside it.
   // CronCreate is Claude's own timer: a supervisor without Paseo's took it instead, and it ends with the chat's process.
   deny: ["mcp__paseo__create_heartbeat", "mcp__paseo__create_schedule", "CronCreate"] }, sandbox: { autoAllowBashIfSandboxed: false } }) } };
-type Start = { board: Board; workspaceId: string; agentId: string; role: Identity["role"]; seat: string; model: string; thinking?: string; prompt: string };
+type Start = { board: Board; workspaceId: string; agentId: string; role: Identity["role"]; seat: string; model: string; thinking?: string; prompt: string; /** The user's own words, which end the message as typed. */ words?: string };
+const firstMessage = (s: Pick<Start, "model" | "prompt" | "words">) => (s.model.startsWith("claude/") ? noMentions(s.prompt) : s.prompt) + (s.words ?? "");
+
+/** The start options of a Claude member: Capsule's rules, unless the user picked a mode of its own, and the window that "Shorten chat at" gives. Undefined: nothing. */
+export function claudeSettings(rules: boolean, window: number | null): string | undefined {
+  const set = { ...(rules ? JSON.parse(CLAUDE_OPTIONS.extraArgs.settings) as object : {}), ...(window ? { autoCompactWindow: window } : {}) };
+  return Object.keys(set).length ? JSON.stringify(set) : undefined;
+}
+
+/** The window a Claude chat was started with; null for none. */
+export function windowOf(a: PaseoAgent): number | null {
+  const settings = (a.options?.extraArgs as { settings?: unknown } | undefined)?.settings;
+  if (typeof settings !== "string") return null;
+  try { return (JSON.parse(settings) as { autoCompactWindow?: number }).autoCompactWindow ?? null; } catch { return null; }
+}
 async function startAgent(paseo: PaseoApi, s: Start) {
   const root = resolve(s.board.team, "..");
   const identity: Identity = { root, role: s.role, seat: s.seat };
@@ -227,11 +241,12 @@ async function startAgent(paseo: PaseoApi, s: Start) {
     const listed = await paseo.providers.snapshot().then((x) => x.entries.find((p) => p.provider === provider)?.modes, () => undefined);
     if (!listed?.some((m) => m.id === choice!.mode)) choice = undefined;
   }
+  const settings = provider === "claude" ? claudeSettings(!choice, claudeShortenOf(root, s.seat, s.model.slice(provider.length + 1)).claude.window) : undefined;
   await paseo.workspaces.ref(s.workspaceId).agents.create({
-    agentId: s.agentId, title: `${s.board.config().team.name}: ${shownName(s.seat, s.board.members())}`, prompt: s.model.startsWith("claude/") ? noMentions(s.prompt) : s.prompt, metadata: { [IDENTITY]: identity, [EARLIER_ID]: identity },
+    agentId: s.agentId, title: `${s.board.config().team.name}: ${shownName(s.seat, s.board.members())}`, prompt: firstMessage(s), metadata: { [IDENTITY]: identity, [EARLIER_ID]: identity },
     // Auto Accept starts off, or no request would ever reach the rules. The user can turn it on for a seat in Paseo.
     config: { provider: s.model, ...(s.thinking ? { thinkingOptionId: s.thinking } : {}), ...(choice ? { modeId: choice.mode } : {}), ...(s.model.startsWith("copilot/") ? { options: { auto_accept: false } } : {}),
-      ...(s.model.startsWith("claude/") && !choice ? { options: CLAUDE_OPTIONS } : {}) },
+      ...(settings ? { options: { extraArgs: { settings } } } : {}) },
   });
   sent();
 }
@@ -255,8 +270,7 @@ export function deliver(...args: Parameters<typeof deliverNow>) {
 /** Members whose agent is being started. In memory only, until Paseo answers: `late` once someone waited in vain. */
 const starts = new Map<string, { done: Promise<void>; late?: boolean }>();
 
-async function waitFor(under: { done: Promise<void>; late?: boolean }, name: string) {
-  const stuck = `Paseo did not answer within ${WAIT.paseo / 1000} s when ${name}'s chat was started, so nothing was sent and no second chat is started. It may still come through. If it stays like this, only reloading the Capsule plugin or restarting Paseo releases ${name}; that is the user's to do, so ask them. Until then give the work to another member.`;
+async function waitFor(under: { done: Promise<void>; late?: boolean }, name: string, stuck = `Paseo did not answer within ${WAIT.paseo / 1000} s when ${name}'s chat was started, so nothing was sent and no second chat is started. It may still come through. If it stays like this, only reloading the Capsule plugin or restarting Paseo releases ${name}; that is the user's to do, so ask them. Until then give the work to another member.`) {
   if (!under.late) await answered(under.done).catch(() => { under.late = true; });
   if (under.late) throw new Error(stuck);
 }
@@ -300,7 +314,13 @@ async function deliverNow(paseo: PaseoApi, board: Board, seat: SeatConfig, text:
     changeBudget(root, (b) => { (b.parked ??= []).push({ seat: seat.name, text }); });
     return "budget";
   }
-  const agentId = randomUUID();
+  await startSeat(paseo, board, seat, apart, (role, note) => ({ prompt: `${role}\n\n---\n\n${text}${note}` }));
+  return "started";
+}
+
+/** A member's first chat, whose first message `compose` makes of its role and what is owed to it. */
+async function startSeat(paseo: PaseoApi, board: Board, seat: SeatConfig, apart: string | undefined, compose: (role: string, note: string) => Pick<Start, "prompt" | "words">, before?: (agentId: string, sent: string) => (() => void), stuck?: string) {
+  const key = `${board.team}\0${seat.name}`, agentId = randomUUID();
   const local = paseoLocal(board);
   if (!local || !seat.model) throw new Error("team.local.json or the seat's model is missing");
   board.updateLocal((l) => { (l.seats ??= {})[seat.name] = agentId; });
@@ -310,15 +330,46 @@ async function deliverNow(paseo: PaseoApi, board: Board, seat: SeatConfig, text:
   const notes = staffNotes(board, seat.name);
   const note = notes.lines.length ? `\n\n[notice: staff] [capsule → ${seat.name}] ${notes.lines.join(" ")}` : "";
   const copy = board.copies()[seat.name], tree = copy?.into ? { path: copy.worktree!, branch: copy.branch!, main: resolve(board.team, "..") } : undefined;
-  const start = startAgent(paseo, { board, workspaceId: apart ?? local.workspace_id, agentId, role: "seat", seat: seat.name, model: seat.model, thinking: seat.thinking,
-    prompt: `${seatPrompt(board.config().team.name, seat, others, { ...roleExtra(board, seat.model), tree })}\n\n---\n\n${text}${note}` });
+  const message = { model: seat.model, ...compose(seatPrompt(board.config().team.name, seat, others, { ...roleExtra(board, seat.model), tree }), note) };
+  const failed = before?.(agentId, firstMessage(message));
+  const start = startAgent(paseo, { board, workspaceId: apart ?? local.workspace_id, agentId, role: "seat", seat: seat.name, thinking: seat.thinking, ...message });
   // Also if Paseo answers after the wait for it was given up.
-  start.then(notes.sent).catch(() => {});
+  start.then(notes.sent, failed).catch(() => {});
   const mine = { done: start.then(() => {}, () => {}).then(() => { starts.delete(key); }) };
   starts.set(key, mine);
-  await waitFor(mine, seat.name);
+  await waitFor(mine, seat.name, stuck);
   await start;
-  return "started";
+}
+
+/**
+ * The user writes to a product member that has no chat: that message starts it, behind the member's role. `opening` hears
+ * what is sent before it is, as only the user's own start may count as the user's message; it returns how to take that back.
+ */
+export function startByUser(paseo: PaseoApi, board: Board, member: string, words: string, opening: (agentId: string, sent: string) => (() => void)) {
+  return sending(board.team, async () => {
+    const root = resolve(board.team, "..");
+    await upToDate(root);
+    const seat = board.seats().find((s) => s.name === member);
+    if (seat?.kind !== "product" || board.copies()[member]) throw new Error(`Only a product member's chat can start with your message.`);
+    if (isInactive(seat)) throw new Error(`${member} is inactive.`);
+    const known = board.local().seats?.[member];
+    // Paseo not saying is not the same as no chat: a second one would take the first one's place.
+    const found = known ? await answered(paseo.agents.ref(known).refresh()).catch(() => { throw new Error(`Paseo did not say whether ${member} has a chat, so none was started and nothing was sent. Try again.`); }) : null;
+    if (starting(board, member) || board.local().seats?.[member] !== known || (found?.agent && !found.agent.archivedAt)) throw new Error(`${member} has a chat already. Write to it there: nothing was sent from here.`);
+    if (budgetStops(root)) throw new Error("The budget keeps the team stopped, so no chat was started and nothing was sent.");
+    installSkills(board);
+    await startSeat(paseo, board, seat, undefined, (role, note) => ({
+      prompt: `${role}${note}\n\n---\n\nThe user opened this chat and wrote what follows. No assignment is open: answer them here; no report is due.\n\n`, words,
+    }), (agentId, sent) => {
+      board.updateLocal((l) => { const p = l.paseo as PaseoLocal; (p.opened ??= {})[member] = { agent: agentId, words, at: new Date().toISOString() }; });
+      const undo = opening(agentId, sent);
+      // The chat was not made: the member has none, and the box stays where it was.
+      return () => {
+        undo();
+        board.updateLocal((l) => { delete (l.paseo as PaseoLocal).opened?.[member]; if (l.seats?.[member] === agentId) delete l.seats[member]; });
+      };
+    }, `Paseo did not answer within ${WAIT.paseo / 1000} s, so it is not known whether ${member}'s chat was started. Look at it in a moment. If it stays like this, reload the Capsule plugin or restart Paseo.`);
+  });
 }
 
 /** A member or a copy whose first chat is still being started: Paseo may not show it yet. */
@@ -483,8 +534,12 @@ export async function readRoster(paseo: PaseoApi, workspaceId: string, approvals
     const mode = a?.availableModes?.find((m) => m.id === a.currentModeId)?.label ?? null;
     if (a) found.push({ agent: a, me: { root, role, seat: name } });
     const contextUsed = shrunk ?? a?.lastUsage?.contextWindowUsedTokens ?? sizes[name]?.used ?? null;
-    const shorten = inactive.has(name) ? undefined : shortenOf(root, name, a ? ownModel(compactor, root, a) : planned.slice(planned.indexOf("/") + 1), a && sessionOf(a));
-    const perm = entryOf(root, name), mine = perm.choice?.provider === (a?.provider ?? planned.split("/")[0]) ? perm.choice : undefined;
+    const provider = a?.provider ?? planned.split("/")[0];
+    const at = a ? ownModel(compactor, root, a) : planned.slice(planned.indexOf("/") + 1), session = a && sessionOf(a);
+    const shorten = inactive.has(name) ? undefined : provider === "claude" ? claudeShortenOf(root, name, at, session) : shortenOf(root, name, at, session);
+    // The next look at the chat brings it, once the chat is idle.
+    if (shorten && "claude" in shorten && a && !a.archivedAt && windowOf(a) !== shorten.claude.window) Object.assign(shorten.claude, { waits: true });
+    const perm = entryOf(root, name), mine = perm.choice?.provider === provider ? perm.choice : undefined;
     // Off only where the chat already is: until then Capsule's rules hold.
     const off = !!mine && (!a || !!free(root, name, a, hasClaudeRules(a)));
     const said = (m: { mode: string; label: string }) => ({ mode: m.mode, label: m.label });
@@ -496,7 +551,7 @@ export async function readRoster(paseo: PaseoApi, workspaceId: string, approvals
       // Read only where it decides what the card offers.
       cacheExpired: !!a && (contextUsed ?? 0) >= COMPACT.cold && (contextUsed ?? 0) < (shorten?.at ?? COMPACT.warm) && compactor.cacheExpired(a),
       knowledge: existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).length : 0,
-      lastCompaction: last, held, trouble: watch.view(board, root, name, a), newInstructions: !!a && !a.archivedAt && !!news(board, { root, role, seat: name }, a.id),
+      lastCompaction: last, held, trouble: watch.view(board, root, name, a), newInstructions: !!a && !a.archivedAt && news(board, { root, role, seat: name }, a.id)?.onlyWork === false,
       ...(seat ? { subject: seat.subject ?? "", skills: skillsOf(board, "seat", name) } : {}),
       ...(seat?.deactivating && !inactive.has(name) ? { deactivating: busy(board, name).join(", ") || "its turn to end" } : {}),
       ...(seat?.copyOf ? { copy: { of: seat.copyOf, assignment: board.copies()[name]?.assignment ?? "" } } : seat ? { brings_work: seat.brings_work === true,

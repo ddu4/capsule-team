@@ -5,7 +5,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { aboutText, createTeam, KINDS, kindNames, suggestAbout, suggestTeam, type Kind, type Suggestion } from "../shared/team";
 import { Limits, MemberFields, ModelPicker } from "./fields";
-import { newOpening, seatsMissing, splitFolders, suggestionQuery, type Fields } from "./members.ts";
+import { newOpening, seatsMissing, splitFolders, startFrom, suggestionQuery, type Fields } from "./members.ts";
 import { useCheckAgain, useClaude, useModels, type Models } from "./models";
 import { PermissionField } from "./permission-field";
 import { providerOf, SIGN_IN } from "./providers.ts";
@@ -76,22 +76,7 @@ function Plan({ workspaceId, plan, models, onCreated }: { workspaceId: string; p
   const limit = Math.max(members, seats.length);
   const change = (key: number, patch: Partial<Seat>) => setSeats((all) => all.map((s) => (s.key === key ? { ...s, ...patch } : s)));
   const empty = (key: number): Seat => ({ key, name: "", kind: null, about: "", folders: "", subject: "", model: allowed.includes(preferred) ? preferred : allowed[0] ?? preferred, skills: [] });
-  const freeName = (kind: Kind, key: number) => {
-    let free: string = kind;
-    for (let n = 2; seats.some((s) => s.key !== key && s.name === free); n++) free = `${kind}-${n}`;
-    return free;
-  };
-  // What the last kind filled in is replaced; what the user wrote stays.
-  const start = (s: Seat, id: string) => {
-    const kind = (id || null) as Kind | null;
-    change(s.key, {
-      kind,
-      ...(!s.name || (s.kind && s.name.replace(/-\d+$/, "") === s.kind) ? { name: kind ? freeName(kind, s.key) : "" } : {}),
-      ...(!s.about || (s.kind && s.about === aboutText(KINDS[s.kind])) ? { about: kind ? aboutText(KINDS[kind]) : "" } : {}),
-      // It owns no folders, and a member must answer for something.
-      ...(kind === "product" && !s.subject ? { subject: "Customers" } : s.kind === "product" && s.subject === "Customers" ? { subject: "" } : {}),
-    });
-  };
+  const start = (s: Seat, id: string) => change(s.key, startFrom(s, (id || null) as Kind | null, seats.filter((x) => x.key !== s.key).map((x) => x.name)));
   const suggested = plan.seats.filter((p) => !seats.some((s) => s.name === p.name));
   const fill = () => setSeats((all) => [...all, ...suggested.map((p, i) => ({ ...empty(Date.now() + i), name: p.name, folders: p.owns.join(", "), about: suggestAbout(p.owns) }))]);
   // What was typed before "product" was picked is kept for another kind, and not sent.

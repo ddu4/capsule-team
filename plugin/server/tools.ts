@@ -2,7 +2,7 @@
 import type { AgentToolContext, AgentToolDefinition } from "@getpaseo/plugin/server";
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { realpathSync } from "node:fs";
-import { COPY_NAME, isWaiting, waitingStatus } from "../shared/team.ts";
+import { COPY_NAME, isWaiting, staffedLine, waitingStatus } from "../shared/team.ts";
 import { blockedBy, checkAfter, followed, heldOf, keepRequest, notDone, pendingOf, requestFile, settingUp, setWaiting, waitingFor, type Waiting } from "./waiting.ts";
 import { z } from "zod";
 import type { Approvals } from "./approvals.ts";
@@ -966,7 +966,7 @@ export function teamTools(approvals: Approvals, compactor: Compactor, watch?: Wa
       if (words === undefined) throw new Error("Not saved: these words are not in the goal or in a message the user wrote to you, as whole sentences. Quote them exactly: a sentence over several lines with all of them, words after a colon with what stands before it, a list item from the line that introduces its list. Or ask the user.");
       const leak = leaks(words)[0];
       if (leak) throw new Error(`Not saved: it looks like it contains a secret (${leak[0]}). Members would get it with every message.`);
-      const current = !news(board, me, ctx.agent.id);
+      const current = news(board, me, ctx.agent.id)?.onlyWork !== false;
       const rules = readRules(board), i = rules.indexOf(words);
       // For the rules it would pass, either match will do: a wrong hit only leaves the order as it is.
       const at = (rule: string) => texts.findLastIndex((t) => saidIn(t, rule) !== undefined || saidIn(t, rule, true) !== undefined);
@@ -1114,7 +1114,11 @@ export function teamTools(approvals: Approvals, compactor: Compactor, watch?: Wa
       const done = await changeStaff({ paseo: ctx.paseo, compactor, reported: approvals.reported }, board, a, { who: "supervisor", said, quote: user_quote, listed });
       // To the Team screen: Paseo drops a notification for a chat the user is looking at.
       if (done.asked) await approvals.alert(paseoLocal(board)?.workspace_id, `staff-ask-${ctx.agent.id}`, "The supervisor asks to change the team", done.asked);
-      if (done.line) await approvals.tell(ctx.agent.id, `staff-${done.member}-${Date.now()}`, "Team changed", done.line);
+      if (done.line) {
+        const providers = await answered(ctx.paseo.providers.snapshot()).then((x) => x.entries, () => []);
+        const label = (id: string) => providers.flatMap((p) => (p.models ?? []).map((m) => ({ id: `${p.provider}/${m.id}`, label: m.label }))).find((m) => m.id === id)?.label;
+        await approvals.tell(ctx.agent.id, `staff-${done.member}-${Date.now()}`, "Team changed", staffedLine(done.line, label));
+      }
       return { text: done.text };
     },
   });
@@ -1158,7 +1162,8 @@ export function teamTools(approvals: Approvals, compactor: Compactor, watch?: Wa
       if (!bringsWork(board, me.seat)) throw new Error("You may not bring in work: the user has not switched this on for you, or has switched it off.");
       watch?.add(me.root);
       const passing = await passes(ctx, me.root);
-      const said = a.words?.trim() && !a.event?.trim() && !passing ? await userMessage(ctx.paseo, ctx.agent.id, a.words.trim()) : undefined;
+      const opened = paseoLocal(board)?.opened?.[me.seat];
+      const said = a.words?.trim() && !a.event?.trim() && !passing ? await userMessage(ctx.paseo, ctx.agent.id, a.words.trim(), opened?.agent === ctx.agent.id ? opened : undefined) : undefined;
       return { text: bring(me.root, me.seat, a, ctx.agent.id, undefined, passing, said) };
     },
   });
@@ -1285,7 +1290,8 @@ export function teamTools(approvals: Approvals, compactor: Compactor, watch?: Wa
     },
   });
 
-  return { supervisor: [assign, close, lookupTool("team page and use, then limits", true), rule, keep, teamSkill, staff, trigger, needsUser].map(withNews), seat: [report, lookup, askTool], bringer, decider: withNews(decider) };
+  // A member's report ends its turn, so nothing is added to that.
+  return { supervisor: [assign, close, lookupTool("team page and use, then limits", true), rule, keep, teamSkill, staff, trigger, needsUser].map(withNews), seat: [report, ...[lookup, askTool].map(withNews)], bringer, decider: withNews(decider) };
 }
 
 /** For a supervisor whose instructions say to approve requests: one may be about to, or an old request may still be in its queue. */

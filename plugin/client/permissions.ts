@@ -16,6 +16,7 @@ const RULES_DETAIL = "Checks requests. Pushes are held for an answer.";
 /** Why there is nothing to pick. */
 export function noModes(provider: string, name: string) {
   if (provider === "pi") return "Pi has no permission modes, and in our test it ran commands without asking. Capsule cannot check what it does: pushes and deletes may run unseen.";
+  if (provider === "codex") return "Capsule offers no modes of Codex: its rules do not check what a Codex member does.";
   return `Capsule offers no modes of ${name}. It is not tested with ${name}: it may act without Capsule seeing it.`;
 }
 
@@ -148,7 +149,8 @@ export function permissionRow(m: Seen, providerName: string, modes: readonly Pro
   if (m.sight === "unknown") return { value: RULES, lines: [warn("Capsule cannot tell whether its rules hold: its chat reports no mode.")], buttons: [] };
   // What is wrong is said under the row.
   if (m.sight) return { value: `${RULES}, not in force`, lines: [], buttons: [] };
-  // Claude switches mode by itself, and the rules hold in each.
-  const own = provider === "claude" && m.mode && m.mode !== "Always Ask" && m.status !== "not started" ? [muted(`Its chat shows ${m.mode}; the rules hold there too.`)] : [];
+  // Claude switches mode by itself, and the rules hold in each. Its "Always Ask" is not how often the user is asked.
+  const own = provider !== "claude" || !m.mode || m.status === "not started" ? []
+    : [muted(m.mode === "Always Ask" ? "Its chat shows Always Ask, a Claude mode. Capsule still answers most requests itself." : `Its chat shows ${m.mode}; the rules hold there too.`)];
   return { value: RULES, lines: own, buttons: [] };
 }

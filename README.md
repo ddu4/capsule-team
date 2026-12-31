@@ -7,13 +7,13 @@ Capsule Team is a plugin for [Paseo](https://paseo.sh). It gives you a team of c
 ## What you need
 
 - Paseo 0.22.1 or later, on Node 22.16 or later (the Node that Ubuntu 24.04 ships is too old).
-- GitHub Copilot or Claude Code, signed in and ready in Paseo.
+- GitHub Copilot or Claude Code, signed in and ready in Paseo. If you have only Codex, read [what it may do](#what-it-may-do-on-your-machine) first.
 - A project folder, best a git repository. Set your git name and email, so members can commit.
 - `npm` and internet access, to fetch the plugin's packages.
 
 ## Install and start your first team
 
-1. Turn plugins on: in Paseo, **Settings > Plugins**, or in a terminal:
+1. Turn plugins on: in Paseo, **Settings > Plugins**, press **Turn on** on the **Installed** tab. Or in a terminal:
 
    ```bash
    paseo daemon config set pluginsEnabled true
@@ -36,6 +36,8 @@ Only the supervisor starts. It adds members when the work needs them. Talk to it
 ## What it may do on your machine
 
 Members run as you, with your files and logins. Under **Capsule's rules**, the default, Capsule approves most requests at once and records them. Members write files, run commands and tests, install packages and commit without asking.
+
+**Capsule's rules do not check what a Codex member does.** In Codex's Auto-review mode nothing reaches Capsule, so even a push does not wait for you. In its other modes you are asked only about what Codex's own sandbox stops (with Full Access, nothing), and you answer in the member's chat. For work where pushes and the like must wait, use Copilot or Claude Code. What follows is about those two.
 
 A short list does not pass by itself:
 
@@ -92,7 +94,8 @@ The Team screen shows what the team has used. For Claude Code, the figure is an 
 | Windows | Not supported yet. Capsule cannot read Windows shell commands. |
 | GitHub Copilot | Tested. |
 | Claude Code | Tested with 2.1.358, mostly with a stand-in model. |
-| Codex, Pi and other providers | Not tested. |
+| Codex | Works as a member: start, messages, Capsule's tools, report, notes and wake. Capsule's rules do not check what it does: in Auto-review even a push does not wait. As supervisor, reviewer or Product: not tried. |
+| Pi and other providers | Not tested. |
 
 ## Report a problem
 

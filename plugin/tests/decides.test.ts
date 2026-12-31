@@ -12,11 +12,11 @@ import { sumsOf } from "../server/numbers.ts";
 import { eventsDir } from "../server/event-store.ts";
 import { judge } from "../server/rules.ts";
 import { reloadForTools } from "../server/requests.ts";
-import { CLAUDE_OPTIONS, openTeam } from "../server/team.ts";
+import { openTeam } from "../server/team.ts";
 import { teamTools } from "../server/tools.ts";
 import { TOOL_NAMES } from "../shared/team.ts";
 import { write } from "./core/helpers/teamkit.ts";
-import { request, setUp } from "./paseo.ts";
+import { CLAUDE_STARTED as CLAUDE_OPTIONS, request, setUp } from "./paseo.ts";
 
 const pause = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 /** Waits for what a test expects next, however slow the machine is. The assertion that follows says what did not come. */

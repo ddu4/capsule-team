@@ -1,7 +1,21 @@
 // What the staffing screens work out before they draw or send anything.
-import { aboutText, SEAT_NAME, type Member, type SettingsPatch } from "../shared/team.ts";
+import { aboutText, KIND_SUBJECTS, KINDS, SEAT_NAME, type Kind, type Member, type SettingsPatch } from "../shared/team.ts";
 
 export type Fields = { about: string; folders: string; subject: string; model: string; skills: string[] };
+
+/** What "Start from" fills in: what the last kind filled in is replaced, what the user wrote stays. `taken`: the other members' names. */
+export function startFrom(s: Fields & { name: string; kind: Kind | null }, kind: Kind | null, taken: readonly string[]) {
+  let free: string = kind ?? "";
+  for (let n = 2; kind && taken.includes(free); n++) free = `${kind}-${n}`;
+  const was = s.kind && KIND_SUBJECTS[s.kind], given = kind && KIND_SUBJECTS[kind];
+  return {
+    kind,
+    ...(!s.name || (s.kind && s.name.replace(/-\d+$/, "") === s.kind) ? { name: free } : {}),
+    ...(!s.about || (s.kind && s.about === aboutText(KINDS[s.kind])) ? { about: kind ? aboutText(KINDS[kind]) : "" } : {}),
+    // A member must answer for something.
+    ...(!s.subject || (was && s.subject === was) ? { subject: given ?? "" } : {}),
+  };
+}
 
 let openings = 0;
 export const newOpening = () => ++openings;

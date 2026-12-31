@@ -358,7 +358,7 @@ test("add puts a member on the team, tells the user, and starts it with its firs
   assert.match(await staff({ action: "add", member: "docs", folders: ["docs/**"], subject: "The manual", model: "copilot/m", about: "Writes it" }), /added docs on copilot\/m, for docs\/\*\*, The manual: because\. The user was told/);
   assert.deepEqual([seat("docs").owns, seat("docs").subject, seat("docs").staffing, seat("docs").prefix], [["docs/**"], "The manual", "lazy", "DOC"]);
   assert.equal(x.agents.size, agents);
-  assert.deepEqual(told(x), ["The supervisor added docs on copilot/m, for docs/**, The manual: because"]);
+  assert.deepEqual(told(x), ["The supervisor added docs on M, for the docs folder, The manual: because"]);
   await x.call(sup, "assign", { seat: "docs", ask: "Start the manual" });
   assert.match(x.sent.at(-1)!.text, /You answer for The manual\.[\s\S]*Start the manual/);
   assert.match(toml(), /name = "docs"/);

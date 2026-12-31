@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { roleOf } from "../server/instructions.ts";
 import { keepSafe, noteRan, repair } from "../server/switched.ts";
-import { CLAUDE_OPTIONS, openTeam, readRoster } from "../server/team.ts";
+import { CLAUDE_OPTIONS as RULES_ONLY, openTeam, readRoster } from "../server/team.ts";
+import { chooseShorten } from "../server/shorten.ts";
 import { news } from "../server/told.ts";
-import { sessionFile, setUp, type Agent } from "./paseo.ts";
+import { CLAUDE_STARTED as CLAUDE_OPTIONS, sessionFile, setUp, type Agent } from "./paseo.ts";
 
 let session = 0;
 /** Set by `team`: the plugin hears that a turn of the chat completed. */
@@ -610,4 +611,33 @@ test("the watch's look at a team reaches every chat of it", async (t) => {
   await x.watch.look();
   assert.deepEqual(seen.sort(), ["api", "supervisor"]);
   assert.ok(readFileSync(join(x.root, ".team/run/chats.json"), "utf8").includes(x.sup.id));
+});
+
+test("a running Claude chat gets the size by one reload, only while it is idle, and keeps Capsule's rules", async (t) => {
+  const x = await team(t);
+  move(x.sup, "claude");
+  await x.look();
+  // A chat that was started with the rules and no size.
+  Object.assign(x.sup, { options: structuredClone(RULES_ONLY), started: true, reloads: 0 });
+  const size = () => JSON.parse(x.sup.options.extraArgs.settings).autoCompactWindow, warned = x.warnings().length;
+  const member = async () => (await readRoster(x.paseo, "w1", x.approvals, x.compactor, x.watch))!.members.find((m) => m.name === "supervisor")!;
+  x.sup.status = "running";
+  await x.look();
+  assert.deepEqual([x.sup.reloads, size(), (await member()).shorten?.claude], [0, undefined, { window: 193_000, waits: true }]);
+  x.sup.status = "idle";
+  x.sup.running = [{ kind: "shell" }];
+  await x.look();
+  assert.deepEqual([x.sup.reloads, size()], [0, undefined], "a reload would end what runs in the background");
+  x.sup.running = [];
+  await x.look();
+  await x.look();
+  assert.deepEqual([x.sup.reloads, x.sup.options, x.warnings().length, await x.sight()], [1, CLAUDE_OPTIONS, warned, undefined]);
+
+  for (const [at, window] of [[80_000, 113_000], ["own", undefined]] as const) {
+    chooseShorten(x.board(), "supervisor", at, x.sup.model, x.sup.persistence?.sessionId, "claude");
+    x.sup.started = true;
+    await x.look();
+    assert.deepEqual([size(), await x.sight()], [window, undefined], String(at));
+  }
+  assert.deepEqual(x.sup.options, RULES_ONLY);
 });
