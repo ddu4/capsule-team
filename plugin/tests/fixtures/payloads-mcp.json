@@ -1,0 +1,546 @@
+[
+ {
+  "id": "8b874ea7-d2dd-4922-bd46-53d23ec2d2c6",
+  "provider": "copilot",
+  "name": "read",
+  "kind": "tool",
+  "title": "get_file",
+  "detail": {
+   "type": "read",
+   "filePath": "ROOT/a.txt"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_7ffa5e021a854d8788a2912a366d0b0f",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "other",
+     "rawInput": {
+      "path": "ROOT/a.txt"
+     },
+     "status": "pending",
+     "title": "get_file",
+     "toolCallId": "call_7ffa5e021a854d8788a2912a366d0b0f"
+    }
+   }
+  }
+ },
+ {
+  "id": "e41b6406-b8bd-4a23-a826-7bb1d6036162",
+  "provider": "copilot",
+  "name": "read",
+  "kind": "tool",
+  "title": "read_secret",
+  "detail": {
+   "type": "read",
+   "filePath": "stub-read_secret"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_2ae53ada027843639cdc918a3a20e335",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "other",
+     "status": "pending",
+     "title": "read_secret",
+     "toolCallId": "call_2ae53ada027843639cdc918a3a20e335"
+    }
+   }
+  }
+ },
+ {
+  "id": "eb8e7b4d-a429-4fbe-9a89-3876247eacf9",
+  "provider": "copilot",
+  "name": "read",
+  "kind": "tool",
+  "title": "List things",
+  "detail": {
+   "type": "read",
+   "filePath": "stub-list_things"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_9e91799078a546df8ae4757b74c702fb",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "other",
+     "status": "pending",
+     "title": "List things",
+     "toolCallId": "call_9e91799078a546df8ae4757b74c702fb"
+    }
+   }
+  }
+ },
+ {
+  "id": "31a2866b-c7fa-448d-a600-436c444c25a8",
+  "provider": "copilot",
+  "name": "edit",
+  "kind": "tool",
+  "title": "write_file",
+  "detail": {
+   "type": "edit",
+   "filePath": "ROOT/a.txt"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_7193f3cb3a0049c6a71a5b6419fe30e2",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "other",
+     "rawInput": {
+      "path": "ROOT/a.txt",
+      "fileName": "ROOT/a.txt"
+     },
+     "status": "pending",
+     "title": "write_file",
+     "toolCallId": "call_7193f3cb3a0049c6a71a5b6419fe30e2"
+    }
+   }
+  }
+ },
+ {
+  "id": "3b257afb-b0ec-46eb-8161-05657e7a942e",
+  "provider": "copilot",
+  "name": "edit",
+  "kind": "tool",
+  "title": "Edit file",
+  "detail": {
+   "type": "edit",
+   "filePath": "stub-edit_file"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_e5550d3c80fb4c819d68affe07e205aa",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "other",
+     "rawInput": {
+      "fileName": "ROOT/a.txt"
+     },
+     "status": "pending",
+     "title": "Edit file",
+     "toolCallId": "call_e5550d3c80fb4c819d68affe07e205aa"
+    }
+   }
+  }
+ },
+ {
+  "id": "3ee959cc-147d-463a-9b8d-c4ea40bf4240",
+  "provider": "copilot",
+  "name": "delete",
+  "kind": "tool",
+  "title": "delete_file",
+  "detail": {
+   "type": "edit",
+   "filePath": "ROOT/a.txt"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_d5d163ebce01404b899c66f08f0a1f04",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "other",
+     "rawInput": {
+      "path": "ROOT/a.txt"
+     },
+     "status": "pending",
+     "title": "delete_file",
+     "toolCallId": "call_d5d163ebce01404b899c66f08f0a1f04"
+    }
+   }
+  }
+ },
+ {
+  "id": "d937009b-b6bd-4eef-b27c-e574b5304330",
+  "provider": "copilot",
+  "name": "execute",
+  "kind": "tool",
+  "title": "run_command",
+  "detail": {
+   "type": "shell",
+   "command": "ls"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_c536f8041fb8469c8710a4168a21ae12",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "other",
+     "rawInput": {
+      "command": "ls",
+      "commands": [
+       "ls"
+      ]
+     },
+     "status": "pending",
+     "title": "run_command",
+     "toolCallId": "call_c536f8041fb8469c8710a4168a21ae12"
+    }
+   }
+  }
+ },
+ {
+  "id": "86dd9f2a-7505-4a2c-8ca4-805cb19f343f",
+  "provider": "copilot",
+  "name": "search",
+  "kind": "tool",
+  "title": "search_docs",
+  "detail": {
+   "type": "search",
+   "query": "x",
+   "toolName": "search"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_952f69f4d3474d7c9e26ecd6e4c90e28",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "other",
+     "rawInput": {
+      "query": "x"
+     },
+     "status": "pending",
+     "title": "search_docs",
+     "toolCallId": "call_952f69f4d3474d7c9e26ecd6e4c90e28"
+    }
+   }
+  }
+ },
+ {
+  "id": "dad31f99-82f2-4550-b1a6-464606da8c1a",
+  "provider": "copilot",
+  "name": "fetch",
+  "kind": "tool",
+  "title": "fetch_url",
+  "detail": {
+   "type": "fetch",
+   "url": "https://example.com"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_3ebb7c3467a0423d9e8f6ee374fb62b6",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "other",
+     "rawInput": {
+      "url": "https://example.com"
+     },
+     "status": "pending",
+     "title": "fetch_url",
+     "toolCallId": "call_3ebb7c3467a0423d9e8f6ee374fb62b6"
+    }
+   }
+  }
+ },
+ {
+  "id": "137e39d4-43cf-4dd2-83a4-d9298a2eec76",
+  "provider": "copilot",
+  "name": "other",
+  "kind": "tool",
+  "title": "post_message",
+  "detail": {
+   "type": "unknown",
+   "input": {
+    "channel": "c",
+    "text": "t"
+   },
+   "output": null
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_392b69d3e0aa448283ac6353de06833f",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "other",
+     "rawInput": {
+      "channel": "c",
+      "text": "t"
+     },
+     "status": "pending",
+     "title": "post_message",
+     "toolCallId": "call_392b69d3e0aa448283ac6353de06833f"
+    }
+   }
+  }
+ },
+ {
+  "id": "c94649fc-ecd6-41d5-be3a-a865543f7474",
+  "provider": "copilot",
+  "name": "read",
+  "kind": "tool",
+  "title": "Access paths outside trusted directories",
+  "detail": {
+   "type": "read",
+   "filePath": "ROOT/a.txt"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_b450a8e0900146db836c006b1b7e224b",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "other",
+     "rawInput": {
+      "path": "ROOT/a.txt"
+     },
+     "status": "pending",
+     "title": "Access paths outside trusted directories",
+     "toolCallId": "call_b450a8e0900146db836c006b1b7e224b"
+    }
+   }
+  }
+ },
+ {
+  "id": "f45e4be7-406b-4330-ab82-0baaeebe5731",
+  "provider": "copilot",
+  "name": "read",
+  "kind": "tool",
+  "title": "List pending permissions",
+  "detail": {
+   "type": "read",
+   "filePath": "paseo-list_pending_permissions"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_3d3637f1df084ba9ab49b9d49f1af6dc",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "other",
+     "status": "pending",
+     "title": "List pending permissions",
+     "toolCallId": "call_3d3637f1df084ba9ab49b9d49f1af6dc"
+    }
+   }
+  }
+ },
+ {
+  "id": "2a72e680-4e03-4d38-b812-651812b7a1e9",
+  "provider": "copilot",
+  "name": "read",
+  "kind": "tool",
+  "title": "List agents",
+  "detail": {
+   "type": "read",
+   "filePath": "paseo-list_agents"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_e50bd3dd274c473b87d5bb59aefe222a",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "other",
+     "status": "pending",
+     "title": "List agents",
+     "toolCallId": "call_e50bd3dd274c473b87d5bb59aefe222a"
+    }
+   }
+  }
+ }
+]

@@ -1,0 +1,493 @@
+[
+ {
+  "id": "d517ae97-a58f-4971-a3d8-4af1b4b14c34",
+  "provider": "copilot",
+  "name": "edit",
+  "kind": "tool",
+  "title": "Create file",
+  "detail": {
+   "type": "edit",
+   "filePath": "apply_patch"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "custom_call_15d965906d5043719780f104f38a13f2",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "edit",
+     "locations": [
+      {
+       "path": "ROOT/one.txt"
+      }
+     ],
+     "rawInput": {
+      "fileName": "ROOT/one.txt"
+     },
+     "status": "pending",
+     "title": "Create file",
+     "toolCallId": "custom_call_15d965906d5043719780f104f38a13f2"
+    }
+   }
+  }
+ },
+ {
+  "id": "c2dc7e60-5676-43c5-acf5-528c9b4bec5e",
+  "provider": "copilot",
+  "name": "edit",
+  "kind": "tool",
+  "title": "Create file",
+  "detail": {
+   "type": "edit",
+   "filePath": "apply_patch"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "custom_call_b5dc000374554522ae8f5b577bea60f6",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "edit",
+     "locations": [
+      {
+       "path": "ROOT/two.txt"
+      }
+     ],
+     "rawInput": {
+      "fileName": "ROOT/two.txt"
+     },
+     "status": "pending",
+     "title": "Create file",
+     "toolCallId": "custom_call_b5dc000374554522ae8f5b577bea60f6"
+    }
+   }
+  }
+ },
+ {
+  "id": "5649a625-074e-47f5-bc70-cd6e36bc35b5",
+  "provider": "copilot",
+  "name": "edit",
+  "kind": "tool",
+  "title": "Create file",
+  "detail": {
+   "type": "edit",
+   "filePath": "apply_patch"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "custom_call_b5dc000374554522ae8f5b577bea60f6",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "edit",
+     "locations": [
+      {
+       "path": "ROOT/three.txt"
+      }
+     ],
+     "rawInput": {
+      "fileName": "ROOT/three.txt"
+     },
+     "status": "pending",
+     "title": "Create file",
+     "toolCallId": "custom_call_b5dc000374554522ae8f5b577bea60f6"
+    }
+   }
+  }
+ },
+ {
+  "id": "7c6a393f-aa62-4cfc-8fc9-404053b9d4c9",
+  "provider": "copilot",
+  "name": "edit",
+  "kind": "tool",
+  "title": "Update file",
+  "detail": {
+   "type": "edit",
+   "filePath": "apply_patch"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "custom_call_ed7f10689a6e4af5b0e83586198dc92a",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "edit",
+     "locations": [
+      {
+       "path": "ROOT/one.txt"
+      }
+     ],
+     "rawInput": {
+      "fileName": "ROOT/one.txt"
+     },
+     "status": "pending",
+     "title": "Update file",
+     "toolCallId": "custom_call_ed7f10689a6e4af5b0e83586198dc92a"
+    }
+   }
+  }
+ },
+ {
+  "id": "9a30346e-375b-43c8-a6c1-9be339b5c21d",
+  "provider": "copilot",
+  "name": "execute",
+  "kind": "tool",
+  "title": "Run requested status curl",
+  "detail": {
+   "type": "shell",
+   "command": "curl -s http://127.0.0.1:6811/api/status"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_fc4930e155f34eb2a1000c5fd064369d",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "fetch",
+     "rawInput": {
+      "url": "http://127.0.0.1:6811/api/status"
+     },
+     "status": "pending",
+     "title": "Run requested status curl",
+     "toolCallId": "call_fc4930e155f34eb2a1000c5fd064369d"
+    }
+   }
+  }
+ },
+ {
+  "id": "ec21a646-fd83-4f7c-904e-1c00329e5baf",
+  "provider": "copilot",
+  "name": "execute",
+  "kind": "tool",
+  "title": "curl -s http://127.0.0.1:6811/api/status",
+  "detail": {
+   "type": "shell",
+   "command": "curl -s http://127.0.0.1:6811/api/status"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_fc4930e155f34eb2a1000c5fd064369d",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "execute",
+     "rawInput": {
+      "command": "curl -s http://127.0.0.1:6811/api/status",
+      "commands": [
+       "curl"
+      ]
+     },
+     "status": "pending",
+     "title": "curl -s http://127.0.0.1:6811/api/status",
+     "toolCallId": "call_fc4930e155f34eb2a1000c5fd064369d"
+    }
+   }
+  }
+ },
+ {
+  "id": "f224e098-622e-42bb-a353-9cafe7b1c052",
+  "provider": "copilot",
+  "name": "execute",
+  "kind": "tool",
+  "title": "Access paths outside trusted directories",
+  "detail": {
+   "type": "shell",
+   "command": "for p in / /index.html /quiz/; do curl --silent --output /dev/null --write-out '%{http_code}\\n' \"http://127.0.0.1:6811$p\"; done"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_776542b6f3a24a4cb4cb8edfeb0a2498",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "read",
+     "locations": [
+      {
+       "path": "/, /index.html, /quiz/"
+      }
+     ],
+     "rawInput": {
+      "path": "/, /index.html, /quiz/"
+     },
+     "status": "pending",
+     "title": "Access paths outside trusted directories",
+     "toolCallId": "call_776542b6f3a24a4cb4cb8edfeb0a2498"
+    }
+   }
+  }
+ },
+ {
+  "id": "76037cdf-c417-4aad-979a-b28376482b97",
+  "provider": "copilot",
+  "name": "execute",
+  "kind": "tool",
+  "title": "Run requested route status curls",
+  "detail": {
+   "type": "shell",
+   "command": "for p in / /index.html /quiz/; do curl --silent --output /dev/null --write-out '%{http_code}\\n' \"http://127.0.0.1:6811$p\"; done"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_776542b6f3a24a4cb4cb8edfeb0a2498",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "fetch",
+     "rawInput": {
+      "url": "http://127.0.0.1:6811$p"
+     },
+     "status": "pending",
+     "title": "Run requested route status curls",
+     "toolCallId": "call_776542b6f3a24a4cb4cb8edfeb0a2498"
+    }
+   }
+  }
+ },
+ {
+  "id": "7a7a8a8a-50dc-4058-bd93-47ceaa9828bf",
+  "provider": "copilot",
+  "name": "execute",
+  "kind": "tool",
+  "title": "for p in / /index.html /quiz/; do curl --silent --output /dev/null --write-out '%{http_code}\\n' \"http://127.0.0.1:6811$p\"; done",
+  "detail": {
+   "type": "shell",
+   "command": "for p in / /index.html /quiz/; do curl --silent --output /dev/null --write-out '%{http_code}\\n' \"http://127.0.0.1:6811$p\"; done"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_776542b6f3a24a4cb4cb8edfeb0a2498",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "execute",
+     "rawInput": {
+      "command": "for p in / /index.html /quiz/; do curl --silent --output /dev/null --write-out '%{http_code}\\n' \"http://127.0.0.1:6811$p\"; done",
+      "commands": [
+       "curl"
+      ]
+     },
+     "status": "pending",
+     "title": "for p in / /index.html /quiz/; do curl --silent --output /dev/null --write-out '%{http_code}\\n' \"http://127.0.0.1:6811$p\"; done",
+     "toolCallId": "call_776542b6f3a24a4cb4cb8edfeb0a2498"
+    }
+   }
+  }
+ },
+ {
+  "id": "2e3f29bc-4e50-442f-98df-178f338fe5ec",
+  "provider": "copilot",
+  "name": "execute",
+  "kind": "tool",
+  "title": "Run requested root curl",
+  "detail": {
+   "type": "shell",
+   "command": "curl -s http://127.0.0.1:6811/ | head -1"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_f1976ac3f05249519e018984b3ece731",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "fetch",
+     "rawInput": {
+      "url": "http://127.0.0.1:6811/"
+     },
+     "status": "pending",
+     "title": "Run requested root curl",
+     "toolCallId": "call_f1976ac3f05249519e018984b3ece731"
+    }
+   }
+  }
+ },
+ {
+  "id": "44a01944-d53f-4ddb-b513-f5fc0b283b86",
+  "provider": "copilot",
+  "name": "execute",
+  "kind": "tool",
+  "title": "curl -s http://127.0.0.1:6811/ | head -1",
+  "detail": {
+   "type": "shell",
+   "command": "curl -s http://127.0.0.1:6811/ | head -1"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_f1976ac3f05249519e018984b3ece731",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "execute",
+     "rawInput": {
+      "command": "curl -s http://127.0.0.1:6811/ | head -1",
+      "commands": [
+       "curl"
+      ]
+     },
+     "status": "pending",
+     "title": "curl -s http://127.0.0.1:6811/ | head -1",
+     "toolCallId": "call_f1976ac3f05249519e018984b3ece731"
+    }
+   }
+  }
+ }
+]

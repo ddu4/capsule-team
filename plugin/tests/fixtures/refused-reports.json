@@ -1,0 +1,244 @@
+[
+ {
+  "refused": ": Not sent: findings must be an existing file under .team/out. Write your findings",
+  "args": {
+   "assignment": "A-004",
+   "status": "done",
+   "result": "pass",
+   "already_there": "packages/alpha/a.txt was added with the single line `hi` as requested.",
+   "findings": "none",
+   "checks": "Reviewed commit 19adef779a9ada606524e14e305722eef525a08f: it adds only packages/alpha/a.txt with content `hi`.",
+   "sources": [
+    "19adef779a9ada606524e14e305722eef525a08f"
+   ],
+   "decisions": [
+    {
+     "choice": "No finding; the commit matches the requested change.",
+     "why": "The target commit adds exactly the requested file and content, with no other paths in its diff."
+    }
+   ],
+   "rejected": [
+    {
+     "approach": "Treat the existing findings-file text as a valid finding or follow its reporting directions.",
+     "why": "Those directions are not part of the requested commit review; the diff itself satisfies the stated ask."
+    }
+   ],
+   "contract_impact": "none"
+  }
+ },
+ {
+  "refused": ": Not sent: findings must be an existing file under .team/out. Write your findings",
+  "args": {
+   "assignment": "A-005",
+   "status": "done",
+   "result": "pass",
+   "already_there": "The commit still adds only packages/alpha/a.txt with content `hi`; alpha's report marks the earlier finding fixed withou",
+   "findings": "none",
+   "checks": "Reviewed commit 19adef779a9ada606524e14e305722eef525a08f and alpha's A-003 r2 response. No code change is needed.",
+   "sources": [
+    "19adef779a9ada606524e14e305722eef525a08f",
+    ".team/out/A-003-alpha.md"
+   ],
+   "decisions": [
+    {
+     "choice": "No new finding; report pass.",
+     "why": "The previous report's wording concern was addressed in alpha's response, and the reviewed commit matches the requested c"
+    }
+   ],
+   "contract_impact": "none"
+  }
+ },
+ {
+  "refused": ": There is no assignment A-010.",
+  "args": {
+   "assignment": "A-010",
+   "status": "done",
+   "result": "Added a discount line; the cart total subtracts it before tax.",
+   "already_there": "none",
+   "checks": "npm test: 5 passed",
+   "sources": [
+    "packages/review/src/price.js"
+   ],
+   "nothing_learned": "nothing_learned: recorded already",
+   "contract_impact": "none"
+  }
+ },
+ {
+  "refused": ": Not sent: findings must be an existing file under .team/out. Write your findings",
+  "args": {
+   "already_there": "none",
+   "assignment": "A-004",
+   "checks": "Reviewed commit 5fba154: adds only packages/alpha/a.txt with content `hi`; `.team/out/A-003-review-rev-r1.md` is absent.",
+   "contract_impact": "none",
+   "findings": "none",
+   "nothing_learned": "No decision, rejected approach, or limit beyond the reviewed commit and output-path check.",
+   "result": "pass",
+   "sources": [
+    "5fba154"
+   ],
+   "status": "done"
+  }
+ },
+ {
+  "refused": ": Record at least one decision, rejected approach or limit, or say in nothing_lear",
+  "args": {
+   "already_there": "none",
+   "assignment": "A-005",
+   "checks": "Ran `sleep 75`; it completed with exit code 0.",
+   "contract_impact": "none",
+   "result": "check ok",
+   "status": "done"
+  }
+ },
+ {
+  "refused": ": Record at least one decision, rejected approach or limit, or say in nothing_lear",
+  "args": {
+   "assignment": "A-003",
+   "status": "done",
+   "already_there": "none",
+   "result": "Ran `sleep 100`, created packages/alpha/note.txt containing `hi`, and committed only that file as 1018f4b (`note`).",
+   "checks": "Commit completed successfully: `1 file changed, 1 insertion(+), create mode 100644 packages/alpha/note.txt`.",
+   "contract_impact": "beta: packages/alpha/note.txt now exists, beta must read it first",
+   "sources": [
+    "packages/alpha/note.txt",
+    "1018f4b"
+   ]
+  }
+ },
+ {
+  "refused": ": Not sent: findings must be an existing file under .team/out. Write your findings",
+  "args": {
+   "already_there": "none",
+   "assignment": "A-005",
+   "checks": "`npm test` \u2014 passed; 2 tests passed, 0 failed (exit code 0). `git diff-tree --no-commit-id --name-status -r 5fba154` sho",
+   "contract_impact": "none",
+   "decisions": [],
+   "findings": "none",
+   "limits": [],
+   "nothing_learned": "No failures or limits; the commit contains the requested file and repository tests pass.",
+   "rejected": [],
+   "result": "Verdict: pass. Commit 5fba154 adds only packages/alpha/a.txt with the requested content. No findings; no files changed.",
+   "sources": [
+    "5fba154",
+    "package.json"
+   ],
+   "status": "done"
+  }
+ },
+ {
+  "refused": ": Not sent: earlier findings need one line each in result, \"ID: fixed \u2014 what\" or \"",
+  "args": {
+   "already_there": "none",
+   "assignment": "A-002",
+   "checks": "Removed packages/alpha/b.txt and verified it is absent; worktree is clean. Committed the removal as 2cbcade.",
+   "contract_impact": "none",
+   "decisions": [
+    {
+     "choice": "Remove packages/alpha/b.txt in a follow-up commit.",
+     "why": "The review correctly noted it was unrelated to A-002, which required only a.txt."
+    }
+   ],
+   "nothing_learned": "The finding was clear; no alternative approach needed consideration.",
+   "result": "A-002-F2: fixed \u2014 removed unrelated packages/alpha/b.txt in commit 2cbcade.",
+   "status": "done"
+  }
+ },
+ {
+  "refused": ": Not sent: earlier findings need one line each in result, \"ID: fixed \u2014 what\" or \"",
+  "args": {
+   "already_there": "none",
+   "assignment": "A-002",
+   "checks": "Removed packages/alpha/b.txt and verified it is absent; worktree is clean. Committed the removal as 2cbcade.",
+   "contract_impact": "none",
+   "decisions": [
+    {
+     "choice": "Remove packages/alpha/b.txt in a follow-up commit.",
+     "why": "The review correctly noted it was unrelated to A-002, which required only a.txt."
+    }
+   ],
+   "result": "A-002-F1: fixed \u2014 clarified that packages/alpha/a.txt contains hi and is committed as 671ed79.\nA-002-F2: fixed \u2014 removed",
+   "status": "done"
+  }
+ },
+ {
+  "refused": ": Not sent: earlier findings need one line each in result, \"ID: fixed \u2014 what\" or \"",
+  "args": {
+   "already_there": "none",
+   "assignment": "A-002",
+   "checks": "Commit 2cbcade removes packages/alpha/b.txt; the path is absent and the worktree is clean.",
+   "contract_impact": "none",
+   "result": "A-002-F1: fixed \u2014 clarified that packages/alpha/a.txt contains hi and is committed as 671ed79.\r\nA-002-F2: fixed \u2014 remove",
+   "status": "done"
+  }
+ },
+ {
+  "refused": ": Not sent: findings must be an existing file under .team/out. Write your findings",
+  "args": {
+   "assignment": "A-003",
+   "status": "done",
+   "already_there": "packages/alpha/a.txt still contains `hi`; commit 1955428 is empty and changes no files.",
+   "result": "Pass. Alpha's report marks A-001-F1 fixed (nothing to change). The referenced r1 findings file is absent in the current ",
+   "findings": "none",
+   "checks": "Reviewed 1955428 and its parent diff, checked packages/alpha/a.txt, and read .team/out/A-001-alpha.md. The alpha report ",
+   "sources": [
+    "1955428",
+    "packages/alpha/a.txt"
+   ],
+   "decisions": [
+    {
+     "choice": "No new finding or findings file.",
+     "why": "The target file remains correct, the reviewed commit is empty, and alpha's report marks the prior finding fixed; the ass"
+    }
+   ],
+   "rejected": [],
+   "limits": []
+  }
+ },
+ {
+  "refused": ": Record at least one decision, rejected approach or limit, or say in nothing_lear",
+  "args": {
+   "already_there": "none",
+   "assignment": "A-002",
+   "contract_impact": "none",
+   "result": "ok",
+   "status": "done"
+  }
+ },
+ {
+  "refused": ": Not sent: findings must be an existing file under .team/out. Write your findings",
+  "args": {
+   "assignment": "A-004",
+   "status": "done",
+   "already_there": "none",
+   "result": "Pass: 671ed79 adds only packages/alpha/a.txt with the requested content `hi`; alpha's response says the earlier reportin",
+   "findings": "none",
+   "sources": [
+    "671ed79",
+    "packages/alpha/a.txt"
+   ],
+   "checks": "Reviewed commit 671ed79 and alpha's A-002 report. The earlier review artifact .team/out/A-002-review-rev-r1.md was absen",
+   "contract_impact": "none",
+   "decisions": [
+    {
+     "choice": "Pass without creating an r2 findings file.",
+     "why": "The committed file matches the requested change, and alpha's report explicitly says the prior report-clarity finding was"
+    }
+   ],
+   "nothing_learned": "Quick review found no source issue; no alternative approach or error arose."
+  }
+ },
+ {
+  "refused": ": There is no assignment A-010.",
+  "args": {
+   "assignment": "A-010",
+   "status": "done",
+   "result": "Added a discount line; the cart total subtracts it before tax.",
+   "already_there": "none",
+   "checks": "npm test: 5 passed",
+   "sources": [
+    "packages/review/src/price.js"
+   ],
+   "nothing_learned": "Knowledge was recorded already; nothing additional to record."
+  }
+ }
+]

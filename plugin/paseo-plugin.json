@@ -1,0 +1,8 @@
+{
+  "id": "capsule-team",
+  "name": "Capsule Team",
+  "description": "Teams of long-lived agents: a supervisor, members that own folders, a board, and approvals with a record",
+  "media": [],
+  "requirements": { "paseo": ">=0.22.1" },
+  "build": [["npm", "ci", "--omit=dev"]]
+}

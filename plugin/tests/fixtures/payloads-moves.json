@@ -1,0 +1,323 @@
+[
+ {
+  "id": "55184d09-f919-4000-b867-32b8e510c8c6",
+  "provider": "copilot",
+  "name": "edit",
+  "kind": "tool",
+  "title": "Move and update file",
+  "detail": {
+   "type": "edit",
+   "filePath": "apply_patch"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "custom_call_39cda8bd57d54e368c83cb60e2a3f611",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "edit",
+     "locations": [
+      {
+       "path": "ROOT/moved/one.txt"
+      }
+     ],
+     "rawInput": {
+      "fileName": "ROOT/moved/one.txt",
+      "diff": "\ndiff --git aROOT/one.txt bROOT/moved/one.txt\nindex 0000000..0000000 100644\n--- aROOT/one.txt\n+++ bROOT/moved/one.txt\n@@ -1,2 +1,2 @@\n-one.txt\n+moved\n \n"
+     },
+     "status": "pending",
+     "title": "Move and update file",
+     "toolCallId": "custom_call_39cda8bd57d54e368c83cb60e2a3f611"
+    }
+   }
+  }
+ },
+ {
+  "id": "6d79f730-2a0f-4af6-9c88-db3797ac92ee",
+  "provider": "copilot",
+  "name": "edit",
+  "kind": "tool",
+  "title": "Delete file",
+  "detail": {
+   "type": "edit",
+   "filePath": "apply_patch"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "custom_call_03f9d44f673240069283fc8db8a0969b",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "edit",
+     "locations": [
+      {
+       "path": "ROOT/two.txt"
+      }
+     ],
+     "rawInput": {
+      "fileName": "ROOT/two.txt",
+      "diff": "\ndiff --git aROOT/two.txt b/dev/null\nindex 0000000..0000000 100644\n--- aROOT/two.txt\n+++ b/dev/null\ncopilot:whole-file-v1\n@@ -1,1 +0,0 @@\n-two.txt\n\n"
+     },
+     "status": "pending",
+     "title": "Delete file",
+     "toolCallId": "custom_call_03f9d44f673240069283fc8db8a0969b"
+    }
+   }
+  }
+ },
+ {
+  "id": "26723a86-4da0-42e2-884f-585fa45f820b",
+  "provider": "copilot",
+  "name": "execute",
+  "kind": "tool",
+  "title": "rm three.txt",
+  "detail": {
+   "type": "shell",
+   "command": "rm three.txt"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_2397706d50014b9087c59f86009bda70",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "execute",
+     "rawInput": {
+      "command": "rm three.txt",
+      "commands": [
+       "rm"
+      ]
+     },
+     "status": "pending",
+     "title": "rm three.txt",
+     "toolCallId": "call_2397706d50014b9087c59f86009bda70"
+    }
+   }
+  }
+ },
+ {
+  "id": "11194b59-df2e-4db0-a41b-9523946a2513",
+  "provider": "copilot",
+  "name": "execute",
+  "kind": "tool",
+  "title": "git rm -q --cached four.txt",
+  "detail": {
+   "type": "shell",
+   "command": "git rm -q --cached four.txt"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_4184b98d61a74640942e83f92752e83e",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "execute",
+     "rawInput": {
+      "command": "git rm -q --cached four.txt",
+      "commands": [
+       "git rm"
+      ]
+     },
+     "status": "pending",
+     "title": "git rm -q --cached four.txt",
+     "toolCallId": "call_4184b98d61a74640942e83f92752e83e"
+    }
+   }
+  }
+ },
+ {
+  "id": "69fa2099-7cd7-4853-8892-e41c4ae6f7b4",
+  "provider": "copilot",
+  "name": "execute",
+  "kind": "tool",
+  "title": "git mv sub/five.txt sub/seven.txt",
+  "detail": {
+   "type": "shell",
+   "command": "git mv sub/five.txt sub/seven.txt"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_ec4e7c5b8f824ecb81f60e3702772bdf",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "execute",
+     "rawInput": {
+      "command": "git mv sub/five.txt sub/seven.txt",
+      "commands": [
+       "git mv"
+      ]
+     },
+     "status": "pending",
+     "title": "git mv sub/five.txt sub/seven.txt",
+     "toolCallId": "call_ec4e7c5b8f824ecb81f60e3702772bdf"
+    }
+   }
+  }
+ },
+ {
+  "id": "d7f87b35-33a0-4a20-862a-1c7cd2c7b92a",
+  "provider": "copilot",
+  "name": "execute",
+  "kind": "tool",
+  "title": "cd sub && rm -f six.txt",
+  "detail": {
+   "type": "shell",
+   "command": "cd sub && rm -f six.txt"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_07a89c97704c44e3afbe8188a7fe3076",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "execute",
+     "rawInput": {
+      "command": "cd sub && rm -f six.txt",
+      "commands": [
+       "rm"
+      ]
+     },
+     "status": "pending",
+     "title": "cd sub && rm -f six.txt",
+     "toolCallId": "call_07a89c97704c44e3afbe8188a7fe3076"
+    }
+   }
+  }
+ },
+ {
+  "id": "d9c8b562-1180-4b69-84b1-53656579a7ef",
+  "provider": "copilot",
+  "name": "execute",
+  "kind": "tool",
+  "title": "rm -rf moved",
+  "detail": {
+   "type": "shell",
+   "command": "rm -rf moved"
+  },
+  "actions": [
+   {
+    "id": "allow_once",
+    "label": "Allow once",
+    "behavior": "allow"
+   },
+   {
+    "id": "allow_always",
+    "label": "Always allow",
+    "behavior": "allow"
+   },
+   {
+    "id": "reject_once",
+    "label": "Deny",
+    "behavior": "deny"
+   }
+  ],
+  "metadata": {
+   "toolCallId": "call_f287f1d4aef949dca96eb9ec41619a2d",
+   "rawRequest": {
+    "toolCall": {
+     "kind": "execute",
+     "rawInput": {
+      "command": "rm -rf moved",
+      "commands": [
+       "rm"
+      ]
+     },
+     "status": "pending",
+     "title": "rm -rf moved",
+     "toolCallId": "call_f287f1d4aef949dca96eb9ec41619a2d"
+    }
+   }
+  }
+ }
+]
