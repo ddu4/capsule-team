@@ -93,6 +93,45 @@ test("at the limit no member is started, the running turn and its report are kep
   assert.equal(x.to("api", "and this").length, 1);
 });
 
+test("a stopped budget brings no archived chat back; the work waits, and then goes to the same chat", async (t) => {
+  const x = await team(t);
+  await x.budget({ aiu: 600 });
+  await x.assign("api");
+  await x.report("api");
+  const api = x.seat("api") as ReturnType<typeof x.seat> & { reloads?: number };
+  x.idle(api);
+  api.archivedAt = "2026-12-23";
+  x.used({ aiu: 655 });
+  await x.look();
+  await x.assign("api", { follow_up: "A-001", ask: "and this" });
+  assert.equal(api.reloads, undefined);
+  assert.ok(api.archivedAt);
+  await another(x.root, "aiu");
+  await x.look();
+  await x.look();
+  assert.equal(api.reloads, 1);
+  assert.equal(x.seat("api").id, api.id);
+  assert.equal(x.to("api", "and this").length, 1);
+});
+
+test("the supervisor hears when work that waited for the budget starts a new chat", async (t) => {
+  const x = await team(t);
+  await x.budget({ aiu: 600 });
+  await x.assign("api");
+  await x.report("api");
+  const api = x.seat("api");
+  x.idle(api);
+  x.used({ aiu: 655 });
+  await x.look();
+  x.agents.delete(api.id);
+  await x.assign("api", { follow_up: "A-001", ask: "and this" });
+  await another(x.root, "aiu");
+  await x.look();
+  await x.look();
+  assert.equal(x.to("api", "and this").length, 1);
+  assert.equal(x.to("supervisor", "[notice: A-001] [capsule → supervisor] A-001 started api in a new chat, without its earlier conversation: Paseo did not show").length, 1);
+});
+
 test("an assignment that waits for another does not start by itself while the team is stopped", async (t) => {
   const x = await team(t);
   await x.budget({ hours: 2 });

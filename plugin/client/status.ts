@@ -1,4 +1,5 @@
-// What a member is doing and who it waits for, in words, from what the roster knows.
+// What a member is doing and who it waits for, in words, from what the roster knows. Also when the screen asks for it.
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { copyLabel, isWaiting, shownName, type Assignment, type Exchange, type Member, type Roster } from "../shared/team.ts";
 import { assignmentState, toneOf, type State, type Tone } from "./states.ts";
 
@@ -26,6 +27,47 @@ export const finishedBy = (a: Pick<Assignment, "seat" | "clone">, members: reado
 
 /** One card at a time: an approval, a skipped push, a trigger or a change of members asks him first, and the question after it. */
 export const questionCard = (roster: Pick<Roster, "requests"> & Partial<Pick<Roster, "skips" | "asks" | "staffCard" | "question" | "members">>) => (roster.requests.length || roster.skips?.length || roster.asks?.length || roster.staffCard || roster.members?.some((m) => m.permissions?.ask && m.status !== "inactive") ? undefined : roster.question);
+
+/** How often the roster is asked for. `needsUser`, from the list of teams, counts what waits for the user; a change in it is asked about at once. */
+export const rosterEvery = (roster: Pick<Roster, "members"> | null | undefined, needsUser = 0) =>
+  !roster || needsUser || roster.members.some((m) => m.status === "working" || m.status === "starting" || m.status === "compacting") ? 5_000 : 10_000;
+
+/** When the roster and the teams are read again after an action of the user, in ms. */
+export const AGAIN = [300, 700, 1_200, 2_500];
+
+/**
+ * Call when an action returns, whether it worked or not. Paseo may not have taken it in yet (an answered request stays
+ * listed until Paseo says it is closed), so one read can still show the old state.
+ */
+export function readAgain(queries: QueryClient, ...also: QueryKey[]) {
+  const lasting = [["capsule-roster"], ["capsule-teams"]];
+  // A read that is still on its way is kept: to start over each time would show a slow one never.
+  for (const ms of AGAIN) setTimeout(() => { for (const queryKey of lasting) void queries.invalidateQueries({ queryKey }, { cancelRefetch: false }); }, ms);
+  return Promise.all([...lasting, ...also].map((queryKey) => queries.invalidateQueries({ queryKey })));
+}
+
+/** How long a press on a card does nothing after another one, or after the cards have moved. */
+export const HOLD = 700;
+
+/**
+ * Keeps a second press from answering something else: the card that takes the place of an answered one would take it
+ * under the same finger. `cards` is what stands there, in order.
+ */
+export function pressGate(now = Date.now) {
+  let shown: string | undefined, held = 0;
+  return {
+    show(cards: string[]) {
+      const next = JSON.stringify(cards);
+      if (shown !== undefined && shown !== next) held = now() + HOLD;
+      shown = next;
+    },
+    press(act: () => void) {
+      if (now() < held) return;
+      held = now() + HOLD;
+      act();
+    },
+  };
+}
 
 /** Over a first message still typed here: whether it arrived is not known, so neither is claimed. */
 export const DRAFT_LABEL = "Your draft";

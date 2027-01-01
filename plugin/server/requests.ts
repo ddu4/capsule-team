@@ -15,7 +15,7 @@ import { readStore, writeStore } from "./event-store.ts";
 import { closeOne, isOpen, line, reopenOne, RULES, startOne, toTell, unbring, type Event, type Notice, type Store } from "./events.ts";
 import { readJson } from "./files.ts";
 import { leaks, noLogins, noSums } from "./knowledge.ts";
-import { answered, sending } from "./queue.ts";
+import { answered, reload as reloadChat, sending } from "./queue.ts";
 import { finishEvent, held, toClose } from "./receivers.ts";
 import { exactFile } from "./scope.ts";
 import { isInactive } from "./staff.ts";
@@ -462,7 +462,7 @@ export async function reloadForTools(paseo: PaseoApi, host: Promise<Partial<Pick
         if (runs === "running" || runs === "unknown" || empty || moved) return;
         reopening.set(agentId, undefined);
         try {
-          await answered(client.refreshAgent(agentId));
+          await reloadChat(client, agentId);
           roleReopened(agentId);
           // Noted only now, and only if the chat was offered its tools: otherwise it stays due and is tried again.
           const has = reopening.get(agentId);

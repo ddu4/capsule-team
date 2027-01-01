@@ -211,6 +211,11 @@ export function stopsIn(text: string, c: Inside, depth = 0): Stop[] {
   follow(text, inner, (p) => {
     const own = [...stop(p, inner, depth, before)];
     weigh(p, own, inner, depth, text);
+    // The top folder of `/$a` does not exist, so no other rule sees it as a place. A delete that waits for the user already keeps its words.
+    if (!own.some((s) => s.user && /^(outside|clone)$/.test(s.id))) own.push(...atRoot(p).map((x) => beyond(c, resolve(x))));
+    const stake = atStake(p);
+    // Only where the delete itself waits: its stop names the path, or says that the place is not known.
+    if (stake) for (const s of own) if (/^(place-unknown|clone)$/.test(s.id) || (s.id === "outside" && (stake.root || s.why.includes(shortPath(stake.path))))) s.stake ??= stake.words;
     for (const s of own) add(s);
     // `[p]aseo` is how people keep grep from finding itself.
     const { program, step: { plain } } = p, line = plain.join(" ").replace(/\[(\w)\]/g, "$1");
@@ -228,7 +233,48 @@ export function stopsIn(text: string, c: Inside, depth = 0): Stop[] {
   c.changed?.push(...changed);
   const hooked = depth ? undefined : hookWritten(c, changed);
   if (hooked) add(hooked);
+  // The card shows the first reason, so what is at stake is said there.
+  const stake = found.find((s) => s.stake)?.stake;
+  if (stake && !found[0].why.includes(stake)) found[0] = { ...found[0], why: `${found[0].why}. ${stake}`, stake };
   return found;
+}
+
+/** The paths that a remover, or a `find` that deletes, is given. */
+function deleted(p: Part, written = (_: Part["args"][number]) => true): string[] {
+  const plain = p.step.plain, find = p.program === "find";
+  if (find ? !plain.some((a, i) => a === "-delete" || (/^-(exec|execdir|ok|okdir)$/.test(a) && REMOVERS.test(plain[i + 1] ?? ""))) : !REMOVERS.test(p.program)) return [];
+  let args = p.args;
+  if (find) {
+    // Its paths stand before its tests; only a few options can stand before them.
+    const from = args.findIndex((a) => !/^-([HLPEXdsx]+|O\d*)$/.test(a.texts[0]));
+    const rest = args.slice(Math.max(from, 0)), to = rest.findIndex((a) => /^[-(!]/.test(a.texts[0]));
+    args = to < 0 ? rest : rest.slice(0, to);
+  }
+  return args.flatMap((a) => (a.texts[0].startsWith("-") || !written(a) ? [] : spelled(a)));
+}
+/** `/$a`: the path begins at the root with a variable that only the shell knows. Empty, it deletes from the root. */
+const atRoot = (p: Part) => deleted(p, (a) => !a.literal).filter((f) => /^\/+\$(\w+|\{\w+\})/.test(f));
+
+const SHELL_VARIABLE = /\$(?:\w+|\{\w+\})/g;
+/** A delete whose path has variables that only the shell knows, at its end or at the root: what it takes if they are empty. */
+function atStake(p: Part): { path: string; words: string; root?: boolean } | undefined {
+  const says = (names: string[], what: string) => `If ${names.join(" and ")} ${names.length > 1 ? "are" : "is"} empty, this deletes ${what}.`;
+  const taken = (path: string, all: boolean) => (all ? `everything in ${shortPath(path)}` : `the whole folder ${shortPath(path)}`);
+  for (const file of atRoot(p)) {
+    const left = file.replace(SHELL_VARIABLE, "");
+    if (/[$`]/.test(left)) continue;
+    const at = resolve("/", left), all = at.endsWith("/*"), rest = all ? at.slice(0, -2) || "/" : at;
+    return { path: resolve(file), root: true, words: says([...new Set(file.match(SHELL_VARIABLE))], all || rest === "/" ? taken(rest, all) : shortPath(rest)) };
+  }
+  for (const file of deleted(p)) {
+    // A variable alone names nothing when it is empty.
+    if (!/\/\$(\w+|\{\w+\})\/?\*?$/.test(file)) continue;
+    // `outside` writes `~` out; inside the workspace it gives nothing.
+    const path = p.outside(file, true) ?? resolve(p.step.base, file), m = /^(.*?)((?:\/\$(?:\w+|\{\w+\}))+)\/?(\*)?$/.exec(path);
+    if (!m || /[$`]/.test(m[1])) continue;
+    const names = m[2].split("/").slice(1);
+    return { path, words: says(names, taken(m[1] || "/", !!m[3])) };
+  }
 }
 
 /** Whether the words of a stopped call, of the package script it runs or of its command for another machine name a danger. */

@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { addTrigger, changeTrigger, switchTrigger, readSettings, readStore, setChecking } from "../server/event-store.ts";
+import { addTrigger, changeSettings, changeTrigger, switchTrigger, readSettings, readStore, setChecking } from "../server/event-store.ts";
 import { answerAsk, asksView } from "../server/event-tools.ts";
 import { needsApproval } from "../server/event-run.ts";
 import { roleOf } from "../server/instructions.ts";
 import { installSkills, skillsOf } from "../server/skills.ts";
 import { openTeam } from "../server/team.ts";
-import { IDENTITY } from "../shared/team.ts";
+import { IDENTITY, triggerCardWords } from "../shared/team.ts";
 import { setUp } from "./paseo.ts";
 
 async function team(t: TestContext) {
@@ -62,19 +62,140 @@ test("with 20 triggers the supervisor's add is refused before anything is run or
   assert.equal(asksView(x.root).length, 0);
 });
 
-test("with checking switched off, the supervisor's tool and a yes run no command", async (t) => {
+test("with checking switched off, adding or testing puts a card, and nothing runs before the user allows it", async (t) => {
   const x = await team(t);
-  assert.match(await x.add({ command: "eval cat list" }), /Not registered yet/);
+  x.list("a\tA\n");
+  addTrigger(x.root, { name: "old", watches: "old list", command: "cat no-such-file", every: 5, by: "user", approved: true });
   setChecking(x.root, false);
   const before = x.titles().length;
-  assert.match(await x.add({ name: "other", command: "cat list | head -1" }), /^Not saved: the command could not be tested\. The user switched/);
-  assert.match(await x.trigger("test", { command: "cat list | head -1" }), /^Not run, so not tested/);
+  assert.match(await x.add(), /^Not registered yet: the user is asked, because "Check for new events" is off/);
+  assert.equal(x.titles().at(-1), "Switch on \"Check for new events\"?");
+  assert.equal(x.titles().length, before + 1);
+  assert.equal(readSettings(x.root)!.triggers.length, 1);
   const [ask] = asksView(x.root);
-  await assert.rejects(answerAsk(x.board(), x.root, ask.request, true), /Switch it on/);
-  assert.equal(asksView(x.root).length, 1);
-  assert.deepEqual([readSettings(x.root)!.triggers.length, x.titles().length], [0, before]);
-  setChecking(x.root, true);
-  assert.match(await answerAsk(x.board(), x.root, ask.request, true), /^The user said yes/);
+  assert.deepEqual([ask.action, ask.switchOn], ["add", { also: ["old list (every 5 min)"] }]);
+  await x.pass(20);
+  assert.equal(readStore(x.root).state.old?.ran, undefined);
+
+  // Another trigger would now run as well: the card no longer says all, so a yes to it does not count.
+  addTrigger(x.root, { name: "new", command: "cat list", every: 5, by: "user", approved: true });
+  await assert.rejects(answerAsk(x.board(), x.root, ask.request, true), /card has changed/);
+  assert.equal(readSettings(x.root)!.off, true);
+  const [again] = asksView(x.root);
+  assert.equal(again.switchOn!.also.length, 2);
+  assert.match(await answerAsk(x.board(), x.root, again.request, true), /^The user said yes: list [\s\S]*It lists 1 thing/);
+  assert.equal(readSettings(x.root)!.off, undefined);
+  assert.deepEqual(readSettings(x.root)!.triggers.map((q) => q.name), ["old", "new", "list"]);
+  assert.equal(asksView(x.root).length, 0);
+});
+
+test("a test with checking off runs once after the yes and saves nothing; a no leaves the switch off", async (t) => {
+  const x = await team(t);
+  x.list("a\tA\n");
+  setChecking(x.root, false);
+  assert.match(await x.trigger("test", { command: "cat list" }), /^Not tested yet/);
+  const [first] = asksView(x.root);
+  assert.equal(first.action, "test");
+  assert.match(await answerAsk(x.board(), x.root, first.request, false), /said no[\s\S]*stays off/);
+  assert.equal(readSettings(x.root)!.off, true);
+  await x.trigger("test", { command: "cat list" });
+  assert.match(await answerAsk(x.board(), x.root, asksView(x.root)[0].request, true), /the test of list ran and nothing is saved[\s\S]*It lists 1 thing/);
+  assert.deepEqual([readSettings(x.root)!.off, readSettings(x.root)!.triggers.length], [undefined, 0]);
+  // With the switch on nothing is asked.
+  assert.match(await x.trigger("test", { command: "cat list" }), /^It lists 1 thing/);
+  assert.equal(asksView(x.root).length, 0);
+});
+
+test("with checking off, one card covers a test that also needs approval; the command runs only on a yes", async (t) => {
+  const x = await team(t);
+  writeFileSync(join(x.root, "check.sh"), "echo run >> ran.log\n");
+  setChecking(x.root, false);
+  assert.match(await x.trigger("test", { command: "sh check.sh" }), /^Not tested yet: the user is asked/);
+  assert.equal(asksView(x.root)[0].action, "test");
+  await x.pass(20);
+  assert.equal(existsSync(join(x.root, "ran.log")), false);
+  assert.match(await answerAsk(x.board(), x.root, asksView(x.root)[0].request, true), /test of list ran and nothing is saved/);
+  assert.equal(readFileSync(join(x.root, "ran.log"), "utf8"), "run\n");
+  assert.equal(readSettings(x.root)!.off, undefined);
+});
+
+test("a replacement that fails leaves checking off, so the old command does not run", async (t) => {
+  const x = await team(t);
+  addTrigger(x.root, { name: "list", watches: "the list", command: "cat list", every: 1, by: "user", approved: true });
+  setChecking(x.root, false);
+  await x.trigger("change", { command: "cat no-such-file" });
+  const [ask] = asksView(x.root);
+  assert.deepEqual(ask.switchOn!.also, []);
+  assert.match(await answerAsk(x.board(), x.root, ask.request, true), /not saved\. This did not switch on "Check for new events"\./);
+  await x.pass(20);
+  assert.deepEqual([readSettings(x.root)!.off, readStore(x.root).state.list?.ran], [true, undefined]);
+});
+
+test("a change of a trigger that is off by itself leaves it off, and says so", async (t) => {
+  const x = await team(t);
+  x.list("a\tA\n");
+  addTrigger(x.root, { name: "list", watches: "the list", command: "cat list", every: 1, by: "user", approved: true });
+  switchTrigger(x.root, "list", false, "user");
+  setChecking(x.root, false);
+  await x.trigger("change", { command: "cat ./list" });
+  assert.equal(asksView(x.root)[0].staysOff, true);
+  assert.match(await answerAsk(x.board(), x.root, asksView(x.root)[0].request, true), /list \(the list\) is changed and stays off\. "Check for new events" is on now/);
+  assert.equal(readSettings(x.root)!.triggers[0].on, false);
+});
+
+test("a test's card says it runs once and saves nothing, whatever another card did to the switch", async (t) => {
+  const x = await team(t);
+  x.list("a\tA\n");
+  const words = (action: string) => triggerCardWords(asksView(x.root).find((r) => r.action === action)!);
+  const once = /The command below runs once to test it, and nothing is saved\./;
+  const both = async () => {
+    setChecking(x.root, false);
+    await x.trigger("test", { name: "once", command: "cat list" });
+    await x.add();
+    assert.match(words("test").does, once);
+  };
+  const allow = (action: string) => answerAsk(x.board(), x.root, asksView(x.root).find((r) => r.action === action)!.request, true);
+
+  await both();
+  await allow("add");
+  const test_ = words("test");
+  assert.equal(test_.title, "Test this once? once");
+  assert.match(test_.does, once);
+  assert.doesNotMatch(test_.does, /switch/);
+  assert.doesNotMatch(Object.values(test_).join(" "), /undefined|\d+ min/);
+  await allow("test");
+
+  changeSettings(x.root, (s) => { s.triggers = []; });
+  await both();
+  await allow("test");
+  assert.equal(words("add").title, "Watch this? the list file");
+  assert.doesNotMatch(Object.values(words("add")).join(" "), /undefined|switch/i);
+});
+
+test("a failed test does not claim checking is off when another card switched it on meanwhile", async (t) => {
+  const x = await team(t);
+  x.list("a\tA\n");
+  setChecking(x.root, false);
+  await x.trigger("test", { name: "slow", command: "sleep 0.5; cat no-such-file" });
+  await x.trigger("test", { name: "quick", command: "cat list" });
+  const [slow, quick] = asksView(x.root);
+  const failing = answerAsk(x.board(), x.root, slow.request, true);
+  await answerAsk(x.board(), x.root, quick.request, true);
+  const said = await failing;
+  assert.equal(readSettings(x.root)!.off, undefined);
+  assert.match(said, /not saved\. This did not switch on "Check for new events"\./);
+  assert.doesNotMatch(said, /stays off/);
+});
+
+test("a card from before the switch went off offers it too", async (t) => {
+  const x = await team(t);
+  assert.match(await x.add({ command: "eval cat list" }), /Not registered yet/);
+  const [ask] = asksView(x.root);
+  assert.equal(ask.switchOn, undefined);
+  setChecking(x.root, false);
+  await assert.rejects(answerAsk(x.board(), x.root, ask.request, true), /card has changed/);
+  assert.match(await answerAsk(x.board(), x.root, asksView(x.root)[0].request, true), /^The user said yes/);
+  assert.equal(readSettings(x.root)!.off, undefined);
 });
 
 test("a change while checking is switched off still tells the user, and promises only that no event is sent", async (t) => {

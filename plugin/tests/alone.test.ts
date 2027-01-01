@@ -11,7 +11,7 @@ import { writeTextAtomic } from "../server/core/kn.ts";
 import { COUNT } from "../server/metrics.ts";
 import { holdWrites } from "../server/write-gate.ts";
 import { EARLIER_ID, IDENTITY, listTeams, readRoster, setAbout } from "../shared/team.ts";
-import { request, setUp } from "./paseo.ts";
+import { request, screenCalls, setUp } from "./paseo.ts";
 import { tmpdir, write } from "./core/helpers/teamkit.ts";
 
 const rest = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -158,7 +158,7 @@ async function running(t: TestContext, times?: { settle?: number; every?: number
   const hooks = new Map<string, (input: any, context: any) => Promise<any>>(), handlers = new Map<string, (input: any, context: any) => Promise<any>>();
   const agents = { ...x.paseo.agents, list: async () => ({ entries: [...x.agents.values()].map((agent) => ({ agent })) }) };
   const host = Promise.resolve({ client: { listPlugins: async () => [], close: async () => {} }, paseo: { ...x.paseo, agents }, blocked: () => undefined }) as never;
-  const stop = contribute({ handle: (rpc: { name: string }, fn: any) => void handlers.set(rpc.name, fn), addHook: (name: string, fn: any) => void hooks.set(name, fn), notifications: x.notifications } as never, { ...times, ...(connected ? { host } : {}) }) as () => Promise<void>;
+  const stop = contribute({ handle: screenCalls(handlers), addHook: (name: string, fn: any) => void hooks.set(name, fn), notifications: x.notifications } as never, { ...times, ...(connected ? { host } : {}) }) as () => Promise<void>;
   t.after(async () => { await stop(); holdWrites(); });
   const context = { paseo: x.paseo }, api = x.seat("api"), sup = x.seat("supervisor");
   const open = () => hooks.get("agent.open.before")!({ request: { agentId: api.id, provider: api.provider, reason: "resume", cwd: api.cwd, env: { KEPT: "1" }, tools: [], metadata: api.metadata, capabilities: {} } }, context);
@@ -214,7 +214,7 @@ test("the copy under the earlier id switched on again: what runs ends, also for 
 });
 
 test("right after it was switched off, commands are judged and only sends wait", async (t) => {
-  const k = await running(t, { settle: 700, every: 50 }, { [EARLIER_ID]: {} });
+  const k = await running(t, { settle: 700, every: 50 }, { [EARLIER_ID]: {} }, true);
   k.p.set({ [EARLIER_ID]: { enabled: false } });
   const started = Date.now();
   await k.judge("s1");

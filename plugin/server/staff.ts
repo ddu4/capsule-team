@@ -486,7 +486,8 @@ async function changeNow({ paseo, compactor }: Hand, board: Board, change: Staff
       if (!s.card?.length) delete s.card;
       for (const k of [...used, proposal(p.over)]) delete s.asks?.[k];
       // A new member's first message has it all.
-      if (live) noteFor(s, c.member, p.note && `${p.note} Reason: ${c.reason}`, c.action === "change" ? [] : DUTY);
+      // Also an archived chat: it is brought back with its old role.
+      if (agent) noteFor(s, c.member, p.note && `${p.note} Reason: ${c.reason}`, c.action === "change" ? [] : DUTY);
       if (p.model && live) {
         delete s.refused?.[c.member];
         if (pending.later) (s.apply ??= {})[c.member] = p.model;
@@ -559,7 +560,8 @@ async function keepInStep(compactor: Compactor, board: Board, name: string, agen
         return { failed: `Paseo did not let ${name} take the model ${pending} (${(e as Error).message}). It still runs on ${now ?? "its old one"}; Capsule tries again by itself.` };
       }
     }
-    edit(board, (s) => { delete s.apply![name]; delete s.refused?.[name]; (s.seen ??= {})[name] = pending; });
+    // An archived chat keeps its model: noted as seen, it would later read as the user's pick.
+    edit(board, (s) => { delete s.apply![name]; delete s.refused?.[name]; if (!agent.archivedAt) (s.seen ??= {})[name] = pending; });
     return {};
   }
   if (!now || state.seen?.[name] === now) return {};

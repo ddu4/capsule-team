@@ -41,7 +41,7 @@ test("a password that Paseo changes under a running connection is said on the Te
   const { client } = await host;
   t.after(() => client.close());
   // Paseo says "Incorrect password" where one was set before, and "Password required" where it is the first.
-  for (const [reason, said] of [["Incorrect password", /refused Capsule's password\. Correct PASEO_PASSWORD/], ["Password required", /^Capsule cannot act here: Paseo asks for a password.*daemon\.listen.*PASEO_PASSWORD for paseo daemon run or Docker/]] as const) {
+  for (const [reason, said] of [["Incorrect password", /refused Capsule's password\. Correct PASEO_PASSWORD/], ["Password required", /^Capsule has no connection of its own to Paseo: Paseo asks for a password.*daemon\.listen.*PASEO_PASSWORD for paseo daemon run or Docker/]] as const) {
     assert.equal(read(), undefined);
     for (const c of paseo.clients) c.close(4401, reason);
     await until(() => !!read());
@@ -146,7 +146,7 @@ test("the Team page says why a password keeps Capsule out, and nothing once it i
     await host.then(({ client }) => client.close(), () => {});
     return read();
   };
-  assert.match((await line({}))!, /^Capsule cannot act here: Paseo asks for a password.*daemon\.listen.*\?password=….*paseo daemon run or Docker.*restart Paseo\.$/i);
+  assert.match((await line({}))!, /^Capsule has no connection of its own to Paseo: Paseo asks for a password.*daemon\.listen.*\?password=….*paseo daemon run or Docker.*restart Paseo\.$/i);
   const refused = (await line({ PASEO_PASSWORD: WRONG }))!, carried = (await line({}, `127.0.0.1:${paseo.port}?password=${WRONG}`))!;
   assert.match(refused, /refused Capsule's password\. Correct PASEO_PASSWORD and restart Paseo\./);
   assert.match(carried, /daemon\.listen/);

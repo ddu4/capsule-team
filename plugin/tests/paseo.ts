@@ -3,8 +3,9 @@ import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
-import type { PaseoApi } from "@getpaseo/client";
+import { DaemonRpcError, type PaseoApi } from "@getpaseo/client";
 import type { AgentToolContext, PluginNotifications } from "@getpaseo/plugin/server";
+import { fenced } from "../server/alone.ts";
 import { Approvals } from "../server/approvals.ts";
 import { Compactor } from "../server/compaction.ts";
 import { Board } from "../server/core/board.ts";
@@ -18,6 +19,9 @@ import { createTeam, claudeSettings } from "../server/team.ts";
 import { teamTools } from "../server/tools.ts";
 import { Watch } from "../server/watch.ts";
 import { EARLIER_ID, IDENTITY } from "../shared/team.ts";
+
+/** What Paseo's client throws when Paseo itself answers with an error. */
+const refused = (error: string) => new DaemonRpcError({ requestId: "r", requestType: "refresh_agent_request", error, code: "handler_error" });
 import { tmpdir, write } from "./core/helpers/teamkit.ts";
 
 /** The start options of a Claude member as it starts on a model whose window is not known: Capsule's rules and the usual size. */
@@ -96,7 +100,7 @@ export function setUp(t: TestContext) {
       sent.push({ to: (o.metadata[IDENTITY] ?? o.metadata[EARLIER_ID]).seat, text: o.prompt }); // an agent made under the earlier id has only that key
     } } }) },
     agents: { ref: (id: string) => ({
-      refresh: async () => (agents.has(id) ? { agent: agents.get(id) } : null),
+      refresh: async () => { if (fail.look) throw new Error(fail.look); return agents.has(id) ? { agent: agents.get(id) } : null; },
       archive: async () => { if (fail.archive) throw new Error("no connection"); agents.get(id)!.archivedAt = new Date().toISOString(); },
       backgroundWork: { list: async () => {
         const a = agents.get(id)!;
@@ -123,7 +127,8 @@ export function setUp(t: TestContext) {
         a.options = { ...a.options, ...patch };
         if ("auto_accept" in patch) a.features = [{ id: "auto_accept", value: patch.auto_accept }];
       },
-      reload: async () => { const a = agents.get(id)!; a.started = false; a.reloads = (a.reloads ?? 0) + 1; },
+      // As Paseo does: a refresh unarchives, and then opens the session.
+      reload: async () => { await fail.reloading?.(id); const a = agents.get(id); if (!a) throw refused("Agent not found"); delete a.archivedAt; if (fail.unarchive) throw refused(fail.unarchive); a.started = false; a.reloads = (a.reloads ?? 0) + 1; },
       respondToPermission: async ({ requestId, response }: any) => {
         answers.push({ id: requestId, response });
         answeredAt.push(Date.now());
@@ -141,7 +146,7 @@ export function setUp(t: TestContext) {
     await new Promise((done) => setTimeout(done, 20));
     written.push({ text, at: new Date().toISOString() });
   };
-  const fail: { send: boolean; options?: string; inventory?: string; reload?: (agentId: string) => Promise<void>; archive?: boolean; list?: boolean; withdraw?: boolean; hold?: (text: string) => Promise<void> | undefined; timeline?: boolean; page?: (options: any, entries: any[]) => object; confirm?: (requestId: string, response: any) => void | Promise<void> } = { send: false };
+  const fail: { send: boolean; unarchive?: string; look?: string; reloading?: (id: string) => Promise<void> | void; options?: string; inventory?: string; reload?: (agentId: string) => Promise<void>; archive?: boolean; list?: boolean; withdraw?: boolean; hold?: (text: string) => Promise<void> | undefined; timeline?: boolean; page?: (options: any, entries: any[]) => object; confirm?: (requestId: string, response: any) => void | Promise<void> } = { send: false };
   const watch = new Watch(notifications, Promise.resolve({ paseo, get client() { return (fail.reload && { refreshAgent: fail.reload }) as never; } }), approvals, compactor, { settle: 0, look: 1e8, queue: 120_000, permission: 300_000, gate: 30 * 60_000 });
   t.after(() => watch.stop());
   const tools = teamTools(approvals, compactor, watch);
@@ -176,15 +181,15 @@ export function setUp(t: TestContext) {
     await approvals.consider(paseo, who.id, id);
   };
   /** A team with no "Who decides" choice, which most tests are about: the user was never asked, and is asked for everything. */
-  const create = async () => {
-    const id = await createNew();
+  const create = async (member?: string) => {
+    const id = await createNew(member);
     rmSync(dirname(eventsDir(root)), { recursive: true });
     // Such a team's supervisor has the instructions of a team where the user decides.
     told(new Board(root), { root, role: "supervisor", seat: "supervisor" }, id)();
     return id;
   };
-  const createNew = () => createTeam(paseo, { workspaceId: "w1", name: "shop", goal: "Ship it", supervisorModel: "copilot/s",
-    seats: [{ name: "api", owns: ["api/**"], model: "copilot/m" }, { name: "web", owns: ["web/**"], model: "copilot/m" }] });
+  const createNew = (member = "api") => createTeam(paseo, { workspaceId: "w1", name: "shop", goal: "Ship it", supervisorModel: "copilot/s",
+    seats: [{ name: member, owns: ["api/**"], model: "copilot/m" }, { name: "web", owns: ["web/**"], model: "copilot/m" }] });
   /** As after a reload: the same Paseo and files, and a plugin that remembers nothing. */
   const restart = () => {
     watch.stop();
@@ -198,6 +203,22 @@ export function setUp(t: TestContext) {
   return { providers, root, notifications, written, say, fail, agents, sent, answers, answeredAt, notes, approvals, compactor, watch, paseo, seat, call, ask, ran, wrote, turn, turnOver, create, createNew, restart };
 }
 export const settle = () => new Promise((r) => setTimeout(r, 60));
+
+/** How often a `context.paseo` was used after its call was answered. */
+export const late = { uses: 0 };
+
+/** A call's `context.paseo` as Paseo 0.23 gives it to a screen call: it refuses once the call is answered. */
+export function closing(paseo: unknown) {
+  let open = true;
+  return { paseo: fenced(paseo as PaseoApi, () => { if (open) return true; late.uses++; throw new Error("Caller-scoped context.paseo cannot be used after its handler returned"); }), close: () => { open = false; } };
+}
+
+/** Takes the plugin's screen calls into `handlers`, each run with such a `context.paseo`. */
+export const screenCalls = (handlers: Map<string, (input: any, context: any) => Promise<any>>) => (rpc: { name: string }, fn: (input: any, context: any) => Promise<any>) =>
+  void handlers.set(rpc.name, async (input, context) => {
+    const call = closing(context.paseo);
+    try { return await fn(input, { ...context, paseo: call.paseo }); } finally { call.close(); }
+  });
 
 export const TEAMS = join(import.meta.dirname, "fixtures/teams");
 export const FILES = (dir: string): Record<string, string> => Object.fromEntries((readdirSync(dir, { recursive: true }) as string[]).filter((f) => statSync(join(dir, f)).isFile()).sort().map((f) => [f, readFileSync(join(dir, f), "utf8")]));

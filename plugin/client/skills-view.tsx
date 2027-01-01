@@ -1,10 +1,12 @@
 // The team's skills, for the user: what each is for, who has it, which job it does, and their own changes to them.
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Loading, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { BUILT_INS, chooseSkill, giveSkill, listSkills, openSkill, restoreSkill, saveSkill, type SkillInfo } from "../shared/team";
+import { useAsked } from "./asked";
+import { readAgain } from "./status.ts";
 import { afterAdd, afterRestore, afterSave, canUseBuiltIn, changedMeanwhile, copyNote, edited, instead, jobGroups, jobName, jobOptions, jobWhen, kept, kindName, named, nameFault, newEdit, renamedEdit, skillsSummary, startEdit, warnings, type Edit } from "./skills.ts";
 import { notSaved } from "./errors.ts";
 import { toneOf } from "./states.ts";
@@ -13,7 +15,7 @@ import { Badge, Button, Card, errorText, Input, Link, Picker, Section, T, useCol
 const NEW = "+";
 const useSkillList = (workspaceId: string, every: number) => {
   const list = useRpc(listSkills);
-  return useQuery({ queryKey: ["capsule-skills", workspaceId], queryFn: () => list({ workspaceId }), refetchInterval: every });
+  return useAsked({ queryKey: ["capsule-skills", workspaceId], queryFn: () => list({ workspaceId }), every });
 };
 
 /** The text being written under this key, which stays when the view is left. */
@@ -43,7 +45,7 @@ export function SkillsRow({ workspaceId, onPress }: { workspaceId: string; onPre
 
 export function SkillsView({ workspaceId, needsUser, onBack }: { workspaceId: string; needsUser: number; onBack(): void }) {
   const [shown, setShown] = useState<string | null>(null);
-  const list = useSkillList(workspaceId, 3_000);
+  const list = useSkillList(workspaceId, 10_000);
   const data = list.data;
   const skill = data?.skills.find((s) => s.name === shown);
   return (
@@ -106,7 +108,7 @@ function Jobs({ workspaceId, data }: { workspaceId: string; data: Data }) {
   const choose = useMutation({
     mutationFn: (v: { job: string; skill: string }) => run({ workspaceId, ...v }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-skills", workspaceId] }),
+    onSettled: () => readAgain(queries, ["capsule-skills", workspaceId]),
   });
   return (
     <Section title="Which skill to use when" note="When the moment comes, the team's message names the skill. A job with no skill is left to the member.">
@@ -150,7 +152,7 @@ function NewSkill({ workspaceId, taken, installed, onSaved }: { workspaceId: str
   const save = useMutation({
     mutationFn: (sent: { name: string; text: string }) => run({ workspaceId, ...sent, version: "" }),
     onSuccess: async (r, sent) => {
-      await queries.invalidateQueries({ queryKey: ["capsule-skills", workspaceId] });
+      await readAgain(queries, ["capsule-skills", workspaceId]);
       const { draft, rest } = afterAdd(kept.get(key), sent, r.version);
       if (draft) return;
       if (rest) kept.set(`${workspaceId}/${r.name}`, renamedEdit(rest, r.name));
@@ -177,7 +179,7 @@ function NewSkill({ workspaceId, taken, installed, onSaved }: { workspaceId: str
 
 function Skill({ workspaceId, skill, members, onShow }: { workspaceId: string; skill: SkillInfo; members: string[]; onShow(name: string): void }) {
   const read = useRpc(openSkill);
-  const opened = useQuery({ queryKey: ["capsule-skill", workspaceId, skill.name], queryFn: () => read({ workspaceId, name: skill.name }), refetchInterval: 3_000 });
+  const opened = useAsked({ queryKey: ["capsule-skill", workspaceId, skill.name], queryFn: () => read({ workspaceId, name: skill.name }), every: 10_000 });
   return (
     <View style={{ gap: 20 }}>
       <View style={{ gap: 6 }}>
@@ -203,7 +205,7 @@ function Given({ workspaceId, skill, members }: { workspaceId: string; skill: Sk
   const give = useMutation({
     mutationFn: (v: { member: string; has: boolean }) => run({ workspaceId, name: skill.name, ...v }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-skills", workspaceId] }),
+    onSettled: () => readAgain(queries, ["capsule-skills", workspaceId]),
   });
   return (
     <Section title="Who has it" note="A member gets its change with its next message. Skills you installed yourself are there for every member anyway.">
@@ -228,7 +230,7 @@ function Text({ workspaceId, skill, opened, reread, onShow }: { workspaceId: str
   const color = useColor();
   const queries = useQueryClient();
   const write = useRpc(saveSkill), back = useRpc(restoreSkill);
-  const refresh = () => Promise.all([reread(), queries.invalidateQueries({ queryKey: ["capsule-skills", workspaceId] })]);
+  const refresh = () => Promise.all([reread(), readAgain(queries, ["capsule-skills", workspaceId])]);
   const save = useMutation({
     mutationFn: (sent: { text: string; version: string }) => write({ workspaceId, name: skill.name, ...sent }),
     onSuccess: async (r, sent) => {

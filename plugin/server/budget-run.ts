@@ -5,7 +5,7 @@ import type { Board } from "./core/board.ts";
 import { countNew } from "./metrics.ts";
 import { flushAll, type Hand } from "./gates.ts";
 import { header } from "./instructions.ts";
-import { agentOf, deliver, paseoLocal } from "./team.ts";
+import { agentOf, deliver, paseoLocal, tellNew } from "./team.ts";
 import { stoppedByUser, type Watch } from "./watch.ts";
 import { answered } from "./queue.ts";
 import { reached } from "./compaction.ts";
@@ -91,13 +91,16 @@ async function release(around: Around, board: Board, root: string) {
         }
       }
       markParked(root, p, Date.now());
-      const how = await deliver(paseo, board, seat, p.text, around.reported, compactor, undefined, undefined, () => (budgetStops(root) ? "gone" : false));
+      const wanted = () => board.open().some((r) => open.some((o) => o.id === r.id));
+      const how = await deliver(paseo, board, seat, p.text, around.reported, compactor, undefined, undefined, () => (budgetStops(root) || !wanted() ? "gone" : false));
       if (how === "not sent") {
+        // Stopped again, it waits on; closed meanwhile, the next round drops it.
         markParked(root, p);
-        break;
+        continue;
       }
       dropParked(root, p);
       sent = true;
+      await tellNew(paseo, board, compactor, open[0]!.id, how);
     } catch (e) {
       console.error(`[capsule] what waited for ${seat.name} was not sent:`, e);
       if (!(e as { maybeSent?: boolean }).maybeSent) markParked(root, p);

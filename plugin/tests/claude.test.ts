@@ -10,7 +10,7 @@ import { COMPACT_COMMAND } from "../server/instructions.ts";
 import { describe, judge } from "../server/rules.ts";
 import { CLAUDE_OPTIONS, createTeam } from "../server/team.ts";
 import { queuedAs } from "../server/told.ts";
-import { denialFor, IDENTITY } from "../shared/team.ts";
+import { COMPACTION_MAY_RUN, COMPACTION_NOT_KNOWN, denialFor, IDENTITY } from "../shared/team.ts";
 import { CLAUDE_STARTED, setUp, type Agent } from "./paseo.ts";
 import { tmpdir } from "./core/helpers/teamkit.ts";
 
@@ -243,7 +243,7 @@ test("an @ import that a Claude member writes into a file Claude Code reads by i
   }
 });
 
-test("a large or cold Claude member gets its message, is not switched and not offered a compaction", async (t) => {
+test("a large or cold Claude member gets its message, is not switched and not compacted by itself", async (t) => {
   const x = await team(t), sup = x.seat("supervisor");
   for (const contextWindowUsedTokens of [60_000, 130_000]) {
     Object.assign(x.api, { lastUsage: { contextWindowUsedTokens } });
@@ -253,6 +253,110 @@ test("a large or cold Claude member gets its message, is not switched and not of
     assert.ok(!x.sent.at(-1)!.text.includes(COMPACT_COMMAND) && x.sent.at(-1)!.text.includes(`at ${contextWindowUsedTokens}`));
   }
   assert.deepEqual([x.api.model, x.notes.length], ["m", 0]);
-  await assert.rejects(x.compactor.compactNow(x.paseo, x.api.id));
   assert.equal(x.api.metadata[IDENTITY].seat, "api");
+});
+
+test("the user compacts an idle Claude member: the command goes alone, and it worked only with a completed row newer than the send", async (t) => {
+  const x = await team(t), id = x.api.id;
+  const row = (status: string, timestamp = new Date().toISOString()) => (x.api.history ??= []).push({ timestamp, item: { type: "compaction", status, preTokens: 91_000 } });
+  const last = () => x.compactor.view(x.root, id);
+  const done = async () => { for (const stop = Date.now() + 20_000; !last().last && Date.now() < stop;) await new Promise((r) => setTimeout(r, 20)); return last().last!; };
+  x.api.status = "idle";
+  row("completed", "2020-01-01T00:00:00Z");
+  const before = x.sent.length;
+  await x.compactor.compactNow(x.paseo, id);
+  assert.deepEqual(x.sent.slice(before).map((s) => [s.text, s.how]), [[COMPACT_COMMAND, "queue"]]);
+  assert.deepEqual([last().compacting, last().last], [true, null]);
+  await assert.rejects(x.compactor.compactNow(x.paseo, id), /already being compacted/);
+  assert.equal(x.compactor.turnBegins(id), false, "the command's turn is no work");
+  // A message that would interrupt waits behind the command, once.
+  x.api.status = "running";
+  await x.compactor.wake(x.paseo, id, "[report] meanwhile", true);
+  assert.deepEqual(x.sent.slice(before + 1).map((s) => s.how), ["queue"]);
+  assert.equal(x.api.queue.filter((i) => i.text.includes("meanwhile")).length, 1);
+  row("loading");
+  row("completed");
+  assert.equal(x.compactor.turnOver(id, false), true);
+  assert.equal(x.compactor.turnBegins(id), true, "what follows is the member's own");
+  const result = await done();
+  assert.deepEqual([result.compacted, result.before, result.after, last().compacting], [true, 91_000, null, false]);
+  assert.equal(x.sent.length, before + 2);
+  assert.equal(x.notes.length, 0);
+});
+
+test("a turn that began before the command is not taken for it, an idle member only is sent it, and an unreadable chat is not called a failure", async (t) => {
+  const x = await team(t), id = x.api.id;
+  const row = (status: string, trigger: string) => (x.api.history ??= []).push({ timestamp: new Date().toISOString(), item: { type: "compaction", status, trigger, preTokens: 91_000 } });
+  const result = async () => { for (const stop = Date.now() + 20_000; !x.compactor.view(x.root, id).last && Date.now() < stop;) await new Promise((r) => setTimeout(r, 20)); return x.compactor.view(x.root, id).last!; };
+
+  // A message of the user arrives while the queue is read.
+  x.api.status = "idle";
+  const ref = x.paseo.agents.ref.bind(x.paseo.agents), before = x.sent.length;
+  x.paseo.agents.ref = ((agent: string) => {
+    const r = ref(agent);
+    return { ...r, queue: { ...r.queue, list: async () => { x.api.status = "running"; return r.queue.list(); } } };
+  }) as typeof x.paseo.agents.ref;
+  await assert.rejects(x.compactor.compactNow(x.paseo, id), /working/);
+  x.paseo.agents.ref = ref as typeof x.paseo.agents.ref;
+  assert.equal(x.sent.length, before);
+
+  // A turn that began just before the send ends: the command still waits, so nothing is said yet.
+  x.api.status = "idle";
+  await x.compactor.compactNow(x.paseo, id);
+  x.api.queue.push({ id: "c1", text: COMPACT_COMMAND, state: "queued" });
+  row("completed", "auto");
+  x.compactor.turnOver(id, false);
+  for (const stop = Date.now() + 20_000; !x.compactor.view(x.root, id).compacting && Date.now() < stop;) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual([x.compactor.view(x.root, id).compacting, x.compactor.view(x.root, id).last, x.notes.length], [true, null, 0]);
+  x.api.queue.length = 0;
+  row("completed", "manual");
+  x.compactor.turnOver(id, false);
+  assert.equal((await result()).compacted, true);
+
+  x.fail.timeline = true;
+  await x.compactor.compactNow(x.paseo, id);
+  x.compactor.turnOver(id, false);
+  for (const stop = Date.now() + 20_000; !x.notes.length && Date.now() < stop;) await new Promise((r) => setTimeout(r, 20));
+  const last = x.compactor.view(x.root, id).last!;
+  assert.deepEqual([last.compacted, last.error], [false, COMPACTION_NOT_KNOWN]);
+  assert.match(x.notes[0].title, /was not checked/);
+});
+
+test("/compact that waits in a held queue is said to be taken back only when Paseo confirms it", async (t) => {
+  const x = await team(t), id = x.api.id;
+  t.mock.method(console, "error", () => {});
+  const ref = x.paseo.agents.ref.bind(x.paseo.agents);
+  let answer: "yes" | "no" | "error" = "no";
+  x.paseo.agents.ref = ((agent: string) => {
+    const r = ref(agent);
+    return { ...r, queue: { ...r.queue, list: async () => ({ held: true, items: x.api.queue }),
+      withdraw: async () => { if (answer === "error") throw new Error("no connection"); return { withdrawn: answer === "yes" }; } } };
+  }) as unknown as typeof x.paseo.agents.ref;
+  for (const [given, error] of [["no", COMPACTION_MAY_RUN], ["error", COMPACTION_MAY_RUN], ["yes", "took /compact back"]] as const) {
+    answer = given;
+    x.api.status = "idle";
+    x.api.queue.length = 0;
+    await x.compactor.compactNow(x.paseo, id);
+    x.api.queue.push({ id: "c1", text: COMPACT_COMMAND, state: "queued" });
+    const before = x.notes.length;
+    x.compactor.turnOver(id, false);
+    for (const stop = Date.now() + 20_000; x.notes.length === before && Date.now() < stop;) await new Promise((r) => setTimeout(r, 20));
+    const last = x.compactor.view(x.root, id).last!;
+    assert.ok(last.error!.includes(error), `${given}: ${last.error}`);
+    assert.equal(last.error!.includes("took"), given === "yes");
+    if (given !== "yes") assert.equal(x.notes.at(-1)!.title, "/compact may still run for api");
+  }
+});
+
+test("a Claude compaction whose turn ends without a completed row is said to have failed", async (t) => {
+  const x = await team(t), id = x.api.id;
+  x.api.status = "idle";
+  x.api.history = [{ timestamp: "2020-01-01T00:00:00Z", item: { type: "compaction", status: "completed" } }];
+  await x.compactor.compactNow(x.paseo, id);
+  x.api.history.push({ timestamp: new Date().toISOString(), item: { type: "compaction", status: "loading" } });
+  assert.equal(x.compactor.turnOver(id, true), true);
+  for (const stop = Date.now() + 20_000; !x.notes.length && Date.now() < stop;) await new Promise((r) => setTimeout(r, 20));
+  const { compacting, last } = x.compactor.view(x.root, id);
+  assert.deepEqual([compacting, last?.compacted, last?.error], [false, false, "The chat was not compacted. Its chat says why."]);
+  assert.match(x.notes[0].title, /was not compacted/);
 });

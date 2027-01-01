@@ -4,6 +4,7 @@ import { Loading, Modal, SettingsSwitch, useToast } from "@getpaseo/plugin/clien
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
+import { readAgain } from "./status.ts";
 import { changeMember, CLAUDE_USUAL, COMPACT, OWN_SHORTEN, readSettings, setShorten, SHORTEN, type Member, type Roster } from "../shared/team";
 import { MemberFields } from "./fields";
 import { answersFor, fieldsOf, patchOf, takesAllAway, type Fields } from "./members.ts";
@@ -36,7 +37,7 @@ export function MemberCard({ member: m, roster, extra, onOpen }: { member: Membe
   const change = useMutation({
     mutationFn: (patch: { action: "deactivate" | "activate" } | { action: "change"; brings_work: boolean }) => run({ workspaceId: roster.workspaceId, member: m.name, ...patch }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
   const seat = m.role === "seat", inactive = m.status === "inactive", copy = m.copy;
   const open = onOpen ? <Button kind="plain" icon="ExternalLink" label="Open chat" onPress={onOpen} /> : null;
@@ -98,7 +99,7 @@ function useSaveShorten(workspaceId: string, member: string) {
   return useMutation({
     mutationFn: (next: number | typeof OWN_SHORTEN) => run({ workspaceId, member, at: next }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
 }
 
@@ -168,7 +169,7 @@ function Edit({ member: m, workspaceId, onDone }: { member: Member; workspaceId:
     mutationFn: () => run({ workspaceId, member: m.name, action: "change", ...patch! }),
     onSuccess: onDone,
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
   const failed = settings.error ?? models.error;
   const idle = takesAllAway(draft, patch);

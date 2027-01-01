@@ -209,7 +209,7 @@ test("the reviewer gets the whole ask and the acceptance checks, up to a stated 
   const ask = `Add login. ${"Detail. ".repeat(150)}END-OF-ASK`;
   await k.call(k.sup, "assign", { seat: "api", summary: "Login", ask, acceptance: ["password is hashed", "tests pass: LAST-CHECK"], review: "web" });
   commit(k.root, "api", "api/a.ts");
-  await k.say("api", "A-001");
+  await k.say("api", "A-001", { checks: "npm test: 2 passed" });
   const review = k.sent.filter((s) => s.to === "web").at(-1)!.text;
   assert.ok(ask.length > 1000 && review.includes("END-OF-ASK") && review.includes("LAST-CHECK"));
   assert.ok(gateOf(k.board(), "A-001")!.what.length <= ASK_LIMIT);
@@ -1184,7 +1184,7 @@ test("acceptance checks reach the reviewer in full, also when the ask is cut", a
   const k = await team(t);
   await k.call(k.sup, "assign", { seat: "api", summary: "Login", ask: "x".repeat(ASK_LIMIT * 2), acceptance: ["first check", "LAST-CHECK ".repeat(40) + "END"], review: "web" });
   commit(k.root, "api", "api/a.ts");
-  await k.say("api", "A-001");
+  await k.say("api", "A-001", { checks: "npm test: 2 passed" });
   const review = k.sent.filter((s) => s.to === "web").at(-1)!.text;
   assert.match(review, /ask cut at 4000 characters/);
   assert.ok(review.includes("Acceptance: first check; ") && review.includes(`${"LAST-CHECK ".repeat(40)}END`), "all of the acceptance checks");

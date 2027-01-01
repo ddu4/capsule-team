@@ -3,6 +3,7 @@ import { Loading, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { View } from "react-native";
+import { readAgain } from "./status.ts";
 import { readSettings, saveSettings, type Roster, type TeamSettings as Settings } from "../shared/team";
 import { BudgetSettings } from "./budget";
 import { DecidesChoice } from "./decides";
@@ -53,7 +54,7 @@ function Form({ workspaceId, saved, models, budgetFirst }: { workspaceId: string
     },
     onSuccess: (now) => { setBefore(now); toast.show("Saved."); },
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => Promise.all([queries.invalidateQueries({ queryKey: ["capsule-roster"] }), queries.invalidateQueries({ queryKey: ["capsule-settings"] })]),
+    onSettled: () => readAgain(queries, ["capsule-settings"]),
   });
   const missing = settingsMissing(patch);
   const budgetBlock = budget && saved.budget ? <BudgetSettings workspaceId={workspaceId} saved={saved.budget} fields={budget} onFields={setBudget} /> : null;

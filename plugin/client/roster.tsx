@@ -1,10 +1,11 @@
 import { usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { Pressable, View } from "react-native";
+import { useSent } from "./asked";
 import { Dots } from "./working";
-import { denialFor, offersCompact, memberLabel, shownName, compactMember, setStanding, answerSkip, answerStaffCard, answerTrigger, continueTeam, type Assignment, type Boundary, type GateLine, type SkipRequest, type Compaction, type Member, type PendingRequest, type Roster, type TriggerRequest, type StaffCard, writeFirst, FIRST_MAX } from "../shared/team";
+import { COMPACTION_MAY_RUN, COMPACTION_NOT_KNOWN, denialFor, canCompact, memberLabel, shownName, compactMember, setStanding, answerSkip, answerStaffCard, answerTrigger, continueTeam, type Assignment, type Boundary, type GateLine, type SkipRequest, type Compaction, type Member, type PendingRequest, type Roster, type TriggerRequest, triggerCardWords, type StaffCard, writeFirst, FIRST_MAX } from "../shared/team";
 import { updated, version } from "../shared/version";
 import { runningLine } from "./about";
 import { MemberCard, Row } from "./member-card";
@@ -21,14 +22,17 @@ import { SkillsRow } from "./skills-view";
 import { foldOpen, foldToSave, teamProblems, viewSettings, worthKnowing, type FoldName } from "./skills.ts";
 import { staffedLine } from "../shared/team";
 import { assignmentState, quiet, toneOf } from "./states.ts";
-import { doing, DRAFT_LABEL, draftLine, finishedBy, questionCard } from "./status.ts";
+import { doing, DRAFT_LABEL, draftLine, finishedBy, pressGate, questionCard, readAgain } from "./status.ts";
 import { TeamColors, Tile } from "./tile";
 import { TrackingLine, TrackingPage } from "./tracking-page";
-import { ago, Badge, Button, Card, errorText, Fold, Input, Link, Rich, Section, T, useColor, useUi } from "./ui";
+import { ago, Badge, Button, Card, errorText, Fold, Input, Link, Presses, Rich, Section, T, useColor, useUi } from "./ui";
 import { DecidesCard, Judged } from "./decides";
 
 const tokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
-const compacted = (c: Compaction) => (c.compacted ? `${ago(c.at)}, ${tokens(c.before)} to ${tokens(c.first?.input ?? c.after ?? 0)} tokens for ${c.aiu.toFixed(1)} AIU` : `Failed ${ago(c.at)}. ${c.error}`);
+/** Claude says only how large the chat was: its own size right after is far too low to show as the saving. */
+const compacted = (c: Compaction) => (!c.compacted ? `${c.error === COMPACTION_NOT_KNOWN || c.error === COMPACTION_MAY_RUN ? "Not known" : "Failed"} ${ago(c.at)}. ${c.error}`
+  : c.after === null && !c.first ? `${ago(c.at)}${c.before ? `, from ${tokens(c.before)} tokens` : ""}`
+  : `${ago(c.at)}, ${tokens(c.before)} to ${tokens(c.first?.input ?? c.after ?? 0)} tokens for ${c.aiu.toFixed(1)} AIU`);
 const work = (a: Assignment) => `${a.id}${a.revision > 1 ? ` r${a.revision}` : ""}`;
 
 /** Whether there is room for a chat or the Tracking page beside the list. */
@@ -63,7 +67,7 @@ export function RosterView({ roster, openAgent, onSkills, beside, onPage, onSett
     ...(question ? [<QuestionCard key="question" lines={question.lines} onChat={toSupervisor} />] : []),
   ];
   const budget = roster.budget;
-  if (budget?.card) cards.unshift(<BudgetCard key="budget" workspaceId={roster.workspaceId} card={budget.card} onChange={onSettings} />);
+  if (budget?.card) cards.unshift(<BudgetCard key={`budget ${budget.card.buttons.map((b) => b.action + (b.unit ?? "")).join(" ")}`} workspaceId={roster.workspaceId} card={budget.card} onChange={onSettings} />);
   // One wait, one place: a card says more than the line.
   if (!cards.length && roster.still) cards.push(<StillLine key="still" text={roster.still.text} onChat={toSupervisor} />);
   // Not a wait of the team, so it takes the place of nothing.
@@ -91,7 +95,7 @@ export function RosterView({ roster, openAgent, onSkills, beside, onPage, onSett
       ) : null}
       {trouble.files ? <T tone={toneOf("waiting")}>{trouble.files}</T> : null}
       {trouble.skills ? <View style={{ flexDirection: "row" }}><Link icon="ChevronRight" label={trouble.skills} onPress={onSkills} /></View> : null}
-      {cards.length ? <Section title="Needs you" icon="Hand">{cards}</Section> : null}
+      <NeedsYou cards={cards} />
       {/* The card says the same figures. */}
       {budget?.stopped ? <BudgetCard quiet workspaceId={roster.workspaceId} card={budget.stopped} onChange={onSettings} />
         : budget?.bar && !budget.card ? <View style={{ marginBottom: -14 }}><BudgetBar bar={budget.bar} onPress={() => onPage("metrics")} /></View> : null}
@@ -132,6 +136,14 @@ export function RosterView({ roster, openAgent, onSkills, beside, onPage, onSett
     </View>
     </TeamColors.Provider>
   );
+}
+
+/** Stays while there is no card, so that it knows when one comes. */
+function NeedsYou({ cards }: { cards: ReactElement[] }) {
+  const [gate] = useState(() => pressGate());
+  const keys = cards.map((c) => String(c.key));
+  useLayoutEffect(() => gate.show(keys));
+  return cards.length ? <Presses.Provider value={gate}><Section title="Needs you" icon="Hand">{cards}</Section></Presses.Provider> : null;
 }
 
 /** A fold that stays on this device as the user left it: whether it is open, and the press. */
@@ -185,15 +197,16 @@ function RequestCard({ request, members, workspaceId, openAgent }: { request: Pe
       await agent.respondToPermission({ requestId: pending.id, response: allow ? { behavior: "allow", selectedActionId: "allow_once" } : { behavior: "deny", message: pending.provider === "claude" ? denialFor(request.reason, request.neutral) : "Denied by the user." } });
     },
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
   const setFor = useRpc(setStanding);
   const always = useMutation({
     mutationFn: () => setFor({ workspaceId, allow: request.requestId }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
-  const busy = answer.isPending || always.isPending;
+  const answered = useSent(answer), allowed = useSent(always);
+  const busy = answered || allowed;
   return (
     <Card tone={toneOf("needs")}>
       <View style={{ gap: 4 }}>
@@ -237,8 +250,9 @@ function SkipCard({ request: r, workspaceId }: { request: SkipRequest; workspace
   const answer = useMutation({
     mutationFn: (allow: boolean) => run({ workspaceId, assignment: r.assignment, request: r.request, allow }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
+  const sent = useSent(answer);
   return (
     <Card tone={toneOf("needs")}>
       <View style={{ gap: 4 }}>
@@ -248,8 +262,8 @@ function SkipCard({ request: r, workspaceId }: { request: SkipRequest; workspace
         <T selectable>{r.why}</T>
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Button kind="primary" label="Allow" busy={answer.isPending} onPress={() => answer.mutate(true)} />
-        <Button label="Deny" disabled={answer.isPending} onPress={() => answer.mutate(false)} />
+        <Button kind="primary" label="Allow" busy={sent} onPress={() => answer.mutate(true)} />
+        <Button label="Deny" disabled={sent} onPress={() => answer.mutate(false)} />
       </View>
     </Card>
   );
@@ -267,8 +281,9 @@ function MembersCard({ card, workspaceId }: { card: StaffCard; workspaceId: stri
   const answer = useMutation({
     mutationFn: (allow: boolean) => run({ workspaceId, request: card.request, allow }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
+  const sent = useSent(answer);
   return (
     <Card tone={toneOf("needs")}>
       <View style={{ gap: 4 }}>
@@ -284,8 +299,8 @@ function MembersCard({ card, workspaceId }: { card: StaffCard; workspaceId: stri
       ))}
       <Fold title="Details" open={open} onPress={() => setOpen(!open)} />
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Button kind="primary" label={card.items.length > 1 ? `Allow all ${card.items.length}` : "Allow"} busy={answer.isPending} onPress={() => answer.mutate(true)} />
-        <Button label="Deny" disabled={answer.isPending} onPress={() => answer.mutate(false)} />
+        <Button kind="primary" label={card.items.length > 1 ? `Allow all ${card.items.length}` : "Allow"} busy={sent} onPress={() => answer.mutate(true)} />
+        <Button label="Deny" disabled={sent} onPress={() => answer.mutate(false)} />
       </View>
     </Card>
   );
@@ -297,27 +312,31 @@ function TriggerCard({ request: r, workspaceId }: { request: TriggerRequest; wor
   const toast = useToast();
   const queries = useQueryClient();
   const run = useRpc(answerTrigger);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!r.switchOn);
   const answer = useMutation({
     mutationFn: (allow: boolean) => run({ workspaceId, request: r.request, allow }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
+  const sent = useSent(answer);
+  const words = triggerCardWords(r);
   return (
     <Card tone={toneOf("needs")}>
       <View style={{ gap: 4 }}>
-        <T bold selectable>{r.why ? `Watch this? ${r.watches || r.name}` : `Let ${r.grant} bring in work?`}</T>
-        {r.why ? null : <T size="sm">{r.watches || r.name}</T>}
-        <T size="sm" tone="muted">{`Every ${r.every} min${r.alert ? `, ${r.alert}` : ""}. ${r.urgent.length ? `Urgent: ${r.urgent.join(", ")}.` : "Nothing is urgent."}`}</T>
-        {r.to ? <T size="sm">{r.grant ? `${r.grant} gets these events and can close them. Allow also switches on "May bring in work" for ${r.grant}.` : `${r.to} gets these events.`}</T> : null}
+        <T bold selectable>{words.title}</T>
+        {words.what ? <T size="sm">{words.what}</T> : null}
+        {words.does ? <T size="sm">{words.does}</T> : null}
+        {words.also ? <T size="sm">{words.also}</T> : null}
+        {words.rhythm ? <T size="sm" tone="muted">{words.rhythm}</T> : null}
+        {words.receiver ? <T size="sm">{words.receiver}</T> : null}
         <T size="sm" tone="muted" lines={8}>{r.found}</T>
         {r.why ? <T size="sm" tone="muted">{`Needs you because ${r.why}.`}</T> : null}
       </View>
       <Fold title="Command" open={open} onPress={() => setOpen(!open)} />
       {open ? <View style={{ backgroundColor: theme.colors.surface2, borderRadius: 8, padding: 10 }}><T size="sm" mono selectable>{r.command}</T></View> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Button kind="primary" label="Allow" busy={answer.isPending} onPress={() => answer.mutate(true)} />
-        <Button label="Deny" disabled={answer.isPending} onPress={() => answer.mutate(false)} />
+        <Button kind="primary" label="Allow" busy={sent} onPress={() => answer.mutate(true)} />
+        <Button label="Deny" disabled={sent} onPress={() => answer.mutate(false)} />
       </View>
     </Card>
   );
@@ -350,12 +369,13 @@ function InterruptedCard({ roster: { workspaceId, interrupted: i } }: { roster: 
   const go = useMutation({
     mutationFn: () => run({ workspaceId }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
+  const sent = useSent(go);
   return (
     <Card tone={toneOf("needs")}>
       <T>{`${i!.text}${i!.at ? ` Last at work ${ago(i!.at)}.` : ""}`}</T>
-      <View style={{ flexDirection: "row", gap: 8 }}><Button kind="primary" label="Continue" busy={go.isPending} onPress={() => go.mutate()} /></View>
+      <View style={{ flexDirection: "row", gap: 8 }}><Button kind="primary" label="Continue" busy={sent} onPress={() => go.mutate()} /></View>
     </Card>
   );
 }
@@ -365,7 +385,7 @@ function MemberRow({ member: m, now, roster, selected, layer, onPress, onOpen }:
   const on = selected ? colors.surface2 : colors.surface0, tone = quiet(now.tone), color = useColor()(tone, on);
   const open = roster.open.filter((r) => r.seat === m.name);
   const models = useModels();
-  const canCompact = m.model.startsWith("copilot/") && offersCompact(m) && !m.held && (m.status === "idle" || m.status === "resting") && !roster.requests.some((r) => r.agentId === m.agentId);
+  const compactable = canCompact(m) && !roster.requests.some((r) => r.agentId === m.agentId);
   return (
     <View style={{ borderRadius: 8, marginLeft: m.copy ? 22 : 0, backgroundColor: selected ? colors.surface2 : "transparent", zIndex: layer }}>
       <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
@@ -386,7 +406,7 @@ function MemberRow({ member: m, now, roster, selected, layer, onPress, onOpen }:
             {now.note ? <T size="sm" tone="muted">{now.note}</T> : null}
           </View>
         </Pressable>
-        {canCompact ? <CompactNow member={m} workspaceId={roster.workspaceId} /> : null}
+        {compactable ? <CompactNow member={m} workspaceId={roster.workspaceId} /> : null}
       </View>
       {/* Outside the row, which is one button: each of these lines opens by itself. */}
       {open.some((r) => r.questions) ? (
@@ -424,7 +444,7 @@ function WriteFirst({ member: m, workspaceId }: { member: Member; workspaceId: s
     mutationFn: (text: string) => run({ workspaceId, member: m.name, words: text }),
     onSuccess: () => { drafts.delete(key); setWords(""); },
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
   const over = words.trim().length - FIRST_MAX;
   return (
@@ -501,9 +521,11 @@ function CompactNow({ member: m, workspaceId }: { member: Member; workspaceId: s
   const compact = useMutation({
     mutationFn: () => run({ workspaceId, agentId: m.agentId! }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
-  const about = "Shrinks what this member has to reread. Team messages do this by themselves when it pays. A message you type in its chat does not.";
+  const about = m.model.startsWith("claude/")
+    ? "Shrinks what this member has to reread. Claude Code also does this by itself when the chat grows large."
+    : "Shrinks what this member has to reread. Team messages do this by themselves when it pays. A message you type in its chat does not.";
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingRight: 10, paddingTop: 5 }}>
       <T size="sm" tone="warning">{`${tokens(m.contextUsed ?? 0)} context`}</T>
@@ -528,7 +550,7 @@ function Approvals({ roster: { workspaceId, standing, audit, members, deciding }
   const takeBack = useMutation({
     mutationFn: (key: string) => setFor({ workspaceId, takeBack: key }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
   const { version: claudeCode } = useClaude(members.some((m) => providerOf(m.model) === "claude"));
   return (

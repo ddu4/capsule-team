@@ -9,7 +9,7 @@ import { Board } from "../server/core/board.ts";
 import { roleOf } from "../server/instructions.ts";
 import { reflogEnv } from "../server/git.ts";
 import { chooseJob } from "../server/skill-edit.ts";
-import { headerFault, installSkills, skillLine, skillProblems, skillsEnv, skillsOf } from "../server/skills.ts";
+import { headerFault, installSkills, skillBudget, skillLine, skillProblems, skillsEnv, skillsOf } from "../server/skills.ts";
 import { skillFile, SKILLS } from "../server/skill-texts.ts";
 import { createTeam, openTeam } from "../server/team.ts";
 import { IDENTITY } from "../shared/team.ts";
@@ -125,6 +125,21 @@ test("a member's environment gets its skills folder and keeps the folders that w
   rmSync(folder, { recursive: true });
   env({ env: {}, purpose: "history" });
   assert.equal(existsSync(folder), false);
+});
+
+test("a Copilot member gets more room for skill descriptions; a value of the user's stays, and Claude and Codex members get none", async (t) => {
+  await team(t);
+  const had = process.env.SKILL_CHAR_BUDGET;
+  t.after(() => { if (had === undefined) delete process.env.SKILL_CHAR_BUDGET; else process.env.SKILL_CHAR_BUDGET = had; });
+  delete process.env.SKILL_CHAR_BUDGET;
+  assert.deepEqual(skillBudget({ provider: "copilot", env: {} }), { SKILL_CHAR_BUDGET: "30000" });
+  for (const provider of ["claude", "codex"]) assert.deepEqual(skillBudget({ provider, env: {} }), {}, provider);
+  assert.deepEqual(skillBudget({ provider: "copilot", env: { SKILL_CHAR_BUDGET: "9000" } }), {});
+  write(join(process.env.PASEO_HOME!, "config.json"), JSON.stringify({ agents: { providers: { copilot: { env: { SKILL_CHAR_BUDGET: "20000" } } } } }));
+  assert.deepEqual(skillBudget({ provider: "copilot", env: {} }), {});
+  write(join(process.env.PASEO_HOME!, "config.json"), "{}");
+  process.env.SKILL_CHAR_BUDGET = "12000";
+  assert.deepEqual(skillBudget({ provider: "copilot", env: {} }), {});
 });
 
 test("skills = [...] says who has which; a missing or broken file stops nobody and is told once", async (t) => {

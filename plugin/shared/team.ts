@@ -248,7 +248,15 @@ export const USER_DECIDES = {
 /** The same from a name alone; `members` says who is one and what it copies. A copy that has ended is told by its name. */
 export const shownName = (name: string, members: readonly Pick<Member, "name" | "copy">[] = []) => { const m = members.find((x) => x.name === name); return m ? memberLabel(m) : copyLabel(name); };
 
-/** Whether a member's card offers "Compact now". */
+/** A Claude member's chat is about 47k after compaction, so below this there is little to save. */
+export const CLAUDE_COMPACT_AT = 80_000;
+/** As a compaction's `error`: Capsule could not look, so it claims neither way. */
+export const COMPACTION_NOT_KNOWN = "Capsule could not read the chat, so it does not know whether it was compacted. The chat itself shows it.";
+export const COMPACTION_MAY_RUN = "Capsule could not take /compact back, so it may still run.";
+/** Whether a member's row has the Compact button, an open request aside. */
+export const canCompact = (m: Pick<Member, "model" | "status" | "held" | "contextUsed" | "cacheExpired" | "shorten">) => !m.held && (m.status === "idle" || m.status === "resting")
+  && (m.model.startsWith("claude/") ? (m.contextUsed ?? 0) >= CLAUDE_COMPACT_AT : m.model.startsWith("copilot/") && offersCompact(m));
+/** Whether a member's chat is large enough for the button on Copilot. */
 export const offersCompact = (m: Pick<Member, "contextUsed" | "cacheExpired" | "shorten">) => (m.contextUsed ?? 0) >= (m.shorten?.at ?? COMPACT.warm) || (!!m.cacheExpired && (m.contextUsed ?? 0) >= COMPACT.cold);
 
 /** Two seats, the problems where the part of one was in the way of the other, and how many assignments they had. `unrecorded` ones began before causes were kept. */
@@ -274,8 +282,24 @@ export type Judged = z.infer<typeof judgedRow>;
 export const gateLine = z.object({ assignment: z.string(), title: z.string(), kind: z.enum(["review", "check"]), seat: z.string(), commit: z.string(), state: z.enum(["waiting", "passed", "findings", "skipped", "decide", "settled"]), /** Said instead of the state's name. */ text: z.string().optional() });
 export const skipRequest = z.object({ assignment: z.string(), title: z.string(), request: z.string(), why: z.string(), at: z.string(), needs: z.string() });
 /** A trigger that waits for the user's yes. `request` is what the answer must carry. */
-export const triggerRequest = z.object({ request: z.string(), name: z.string(), watches: z.string(), every: z.number(), alert: z.string().optional(), urgent: z.array(z.string()), found: z.string(), why: z.string(), command: z.string(), at: z.string(), /** Who would get the events, and who Allow also lets bring in work. */ to: z.string().optional(), grant: z.string().optional() });
+export const triggerRequest = z.object({ request: z.string(), name: z.string(), watches: z.string(), every: z.number(), alert: z.string().optional(), urgent: z.array(z.string()), found: z.string(), why: z.string(), command: z.string(), at: z.string(), /** Who would get the events, and who Allow also lets bring in work. */ to: z.string().optional(), grant: z.string().optional(), /** What was asked for; missing from an older server part. */ action: z.enum(["test", "add", "change", "on"]).optional(), /** The trigger is off by itself, and a yes leaves it so. */ staysOff: z.boolean().optional(), /** Checking is off and Allow switches it on. `also`: the other triggers that then run again. */ switchOn: z.object({ also: z.array(z.string()) }).optional() });
 export type TriggerRequest = z.infer<typeof triggerRequest>;
+
+/** A trigger card's words. What it is for comes from the request; only `switchOn` says anything about the switch. `rhythm` is empty for a one-time test. */
+export function triggerCardWords(r: TriggerRequest) {
+  const what = r.watches || r.name, on = r.switchOn, test = r.action === "test";
+  const grantOnly = !on && !test && !r.why && !!r.grant;
+  const title = on ? `Switch on "Check for new events" and ${test ? "test" : r.staysOff ? "change" : "watch"} this? ${what}`
+    : grantOnly ? `Let ${r.grant} bring in work?` : `${test ? "Test this once" : r.staysOff ? "Change this" : "Watch this"}? ${what}`;
+  const does = test ? "The command below runs once to test it, and nothing is saved." : r.staysOff ? "The change to the command below is saved, and this trigger stays off." : on ? `Then the command below runs every ${r.every} min.` : "";
+  return {
+    title, what: grantOnly ? what : "",
+    does: on ? `Allow switches on "Check for new events" for this team. ${does} If the command fails, the switch stays off.` : does,
+    also: on?.also.length ? `These also run again: ${on.also.join(", ")}.` : "",
+    rhythm: test ? "" : `Every ${r.every} min${r.alert ? `, ${r.alert}` : ""}. ${r.urgent.length ? `Urgent: ${r.urgent.join(", ")}.` : "Nothing is urgent."}`,
+    receiver: test || !r.to ? "" : r.grant ? `${r.grant} gets these events and can close them. Allow also switches on "May bring in work" for ${r.grant}.` : `${r.to} gets these events.`,
+  };
+}
 /** Changes of members that wait for one answer. `request` is what the answer must carry: it changes with what the card shows. */
 export const staffCard = z.object({
   request: z.string(), at: z.string(), /** Active members after this, and the user's limit. */ members: z.number(), allowed: z.number(), /** Models named that the user has not allowed. */ unallowed: z.array(z.string()), /** Of those, the ones the team already uses through another provider. */ otherProvider: z.array(z.string()).optional(),
@@ -518,5 +542,5 @@ export const chooseSkill = defineRpc({ name: "team.skill_job", input: workspace.
 
 export const listTeams = defineRpc({
   name: "team.list", input: z.object({}),
-  output: z.object({ teams: z.array(z.object({ workspaceId: z.string(), name: z.string(), seats: z.number(), needsUser: z.number(), problem: z.boolean() })), /** Why Capsule cannot act here, and what to do. */ blocked: z.string().optional(), /** Why this copy does nothing at all for now, and what to do. */ waiting: z.string().optional() }),
+  output: z.object({ teams: z.array(z.object({ workspaceId: z.string(), name: z.string(), seats: z.number(), needsUser: z.number(), problem: z.boolean() })), /** Why Capsule has no connection of its own, and what to do. */ blocked: z.string().optional(), /** Why this copy does nothing at all for now, and what to do. */ waiting: z.string().optional() }),
 });

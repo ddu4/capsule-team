@@ -1,11 +1,13 @@
 // The Events entry of the Team view and the page it opens. server/event-page.ts writes the lines.
 import { openExternalUrl, usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { Icon, Loading, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import type { z } from "zod";
 import { changeEvents, readEvents, type EventsPage, type eventAction, type Roster } from "../shared/team";
+import { useAsked } from "./asked";
+import { readAgain } from "./status.ts";
 import { stateParts } from "./states.ts";
 import { TeamColors, Tile } from "./tile";
 import { Button, errorText, Fold, Input, T, useUi } from "./ui";
@@ -31,11 +33,11 @@ export function EventsScreen({ roster, onBack }: { roster: Roster; onBack(): voi
   const read = useRpc(readEvents), run = useRpc(changeEvents);
   const [all, setAll] = useState(false);
   const [shown, setShown] = useState(PAGE);
-  const data = useQuery({ queryKey: ["capsule-events", workspaceId, all, shown], queryFn: () => read({ workspaceId, all, shown }), refetchInterval: 5_000, placeholderData: (old) => old });
+  const data = useAsked({ queryKey: ["capsule-events", workspaceId, all, shown], queryFn: () => read({ workspaceId, all, shown }), every: 10_000, placeholderData: (old) => old });
   const act = useMutation({
     mutationFn: (action: Action) => run({ workspaceId, action }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => Promise.all([queries.invalidateQueries({ queryKey: ["capsule-events"] }), queries.invalidateQueries({ queryKey: ["capsule-roster"] })]),
+    onSettled: () => readAgain(queries, ["capsule-events"]),
   });
   const page = data.data?.events;
   return (
@@ -146,6 +148,7 @@ function TriggerRow({ trigger: t, act, busy }: { trigger: EventsPage["triggers"]
 function AddTrigger({ supervisor }: { supervisor: string | null }) {
   const paseo = usePaseo();
   const toast = useToast();
+  const queries = useQueryClient();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
@@ -156,6 +159,7 @@ function AddTrigger({ supervisor }: { supervisor: string | null }) {
     },
     onError: (e) => toast.error(errorText(e)),
     onSuccess: () => { setOpen(false); setText(""); setSent(true); },
+    onSettled: () => readAgain(queries),
   });
   if (!open) return (
     <View style={{ gap: 6 }}>

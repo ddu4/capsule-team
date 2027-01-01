@@ -14,7 +14,7 @@ import { metricsOf, sumsOf } from "./server/numbers.ts";
 import { setSeatAbout } from "./server/seat-about.ts";
 import { chooseShorten, ownModel } from "./server/shorten.ts";
 import { changeLines, checkGiven, chooseJob, editSkill, listSkills, openSkill, planGive, restoreSkill } from "./server/skill-edit.ts";
-import { installSkills, listCopilotSkills, skillsEnv } from "./server/skills.ts";
+import { installSkills, listCopilotSkills, skillBudget, skillsEnv } from "./server/skills.ts";
 import { blockedLine, connectPaseo } from "./server/connect.ts";
 import { providerEnv } from "./server/paseo-config.ts";
 import type { Board } from "./server/core/board.ts";
@@ -38,6 +38,7 @@ import { another, budgetStops, countFromNow, counting, goOnDollars, leaveStopped
 import { lookAtBudget } from "./server/budget-run.ts";
 import { addBudget, rosterBudget, settingsBudget } from "./server/budget-view.ts";
 import { receives } from "./server/receivers.ts";
+import { answered } from "./server/queue.ts";
 import * as api from "./shared/team.ts";
 
 type Tools = ReturnType<typeof teamTools>;
@@ -96,12 +97,20 @@ export default function contribute(server: PluginServerContext, test?: { settle?
   const sources = (paseo: PaseoApi) => ({ paseo, approvals, watch, compactor });
   const around = (paseo: PaseoApi) => ({ paseo, reported: approvals.reported, compactor, approvals, watch });
   const refusal = () => (alone.other ? waitingLine(alone.other) : "Capsule Team was waiting for another copy. Try again.");
+  /** The Paseo of Capsule's own connection; nothing while there is none or Paseo refuses its password. */
+  const ownPaseo = async () => {
+    const own = await answered(mine, 5_000).catch(() => undefined);
+    return own && !own.blocked?.() ? own.paseo : undefined;
+  };
+  /** The Paseo for a call of the Team view. Much that a call starts goes on after it is answered, and since Paseo 0.23.0 the call's own `context.paseo` is closed then. So:
+   *  Capsule's own connection; else `server.paseo` (from Paseo 0.23.0), which lasts and needs no password; else the call's own, which stays open on Paseo 0.22. */
+  const lasting = async (run: NonNullable<ReturnType<typeof alone.now>>, call: PaseoApi) => (await ownPaseo()) ?? run.fence((server as { paseo?: PaseoApi }).paseo ?? call);
   /** A call of the Team view is refused while another copy is on. One that sends or changes something also waits until sends may begin. */
-  const calls = (wait: boolean) => ((rpc: Parameters<PluginServerContext["handle"]>[0], handler: (input: never, context: { paseo: PaseoApi }) => unknown) =>
+  const calls = (acts: boolean) => ((rpc: Parameters<PluginServerContext["handle"]>[0], handler: (input: never, context: { paseo: PaseoApi }) => unknown) =>
     server.handle(rpc, (async (input: never, context: { paseo: PaseoApi }) => {
       const run = alone.now();
-      if (!run || (wait && !(await run.stretch.ready))) throw new Error(refusal());
-      return handler(input, { ...context, paseo: run.fence(context.paseo) });
+      if (!run || (acts && !(await run.stretch.ready))) throw new Error(refusal());
+      return handler(input, { ...context, paseo: await lasting(run, context.paseo) });
     }) as never)) as unknown as PluginServerContext["handle"];
   const read = calls(false), act = calls(true);
   /** A member's tool runs what acts now, also in a chat that was opened before another copy came and went. */
@@ -330,7 +339,7 @@ export default function contribute(server: PluginServerContext, test?: { settle?
   server.handle(api.listTeams, async (_input, context) => {
     const run = alone.now();
     if (!run) return { waiting: refusal(), teams: [] };
-    const paseo = run.fence(context.paseo);
+    const paseo = await lasting(run, context.paseo);
     return { blocked: blocked(), teams: (await Promise.all((await paseo.workspaces.list()).entries.map(async (w) => {
       const root = paseo.workspaces.ref(w).directory;
       const team = root ? findTeam(root) : undefined;
@@ -348,7 +357,7 @@ export default function contribute(server: PluginServerContext, test?: { settle?
     if (!me) return;
     // Capsule checks a command from the team's folder. Without this a `cd` in one call of Claude's Bash carries over to the next.
     const home: Record<string, string> = request.provider === "claude" ? { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1" } : {};
-    const env = { ...request.env, ...reflogEnv(me.seat), ...home };
+    const env = { ...request.env, ...reflogEnv(me.seat), ...home, ...skillBudget(request) };
     const run = alone.now();
     // Another copy gives the tools. These settings are the same from both and have to hold, whoever judges the commands.
     if (!run) return { ...request, env };
@@ -413,7 +422,8 @@ export default function contribute(server: PluginServerContext, test?: { settle?
     // Not while the team waits to be continued or is out of budget: it is asked at a later turn.
     void counted.then(() => (watch.holds(me.root) || budgetStops(me.root) ? undefined : askLong(paseo, compactor, me.root, me.seat))).catch((e) => console.error("[capsule] long work was not asked about:", e));
     void counted.catch(() => {}).then(() => { const b = openTeam(me.root); return b && watch.lookBudget?.(paseo, b, me.root); });
-    if (compaction) return;
+    // Claude's own count after /compact, so the card does not keep the old size.
+    if (compaction) return void (agent.provider === "claude" && await rememberContext(paseo, agent.id, me));
     watch.turnEnded(agent.id, me, outcome.kind === "canceled", turnId, outcome.kind === "completed", { provider: agent.provider, ...(outcome.kind === "failed" ? { failed: outcome.error } : {}) });
     const board = openTeam(me.root);
     // Before the looks below, which may reload the chat. Of a Copilot chat it only says that a turn has completed.
@@ -448,7 +458,8 @@ export default function contribute(server: PluginServerContext, test?: { settle?
     if (line) await changedModel(board, line);
   };
   const setMode = async (agentId: string, provider: string, mode: string) => (await mine).client.setAgentMode(agentId, mode, { expectedProvider: provider });
-  const keeper = (paseo: PaseoApi) => ({ paseo, compactor, approvals, changed: changedModel, setMode });
+  const unreachable = async () => (await ownPaseo()) ? undefined : `${blocked() ?? "Capsule has no connection of its own to Paseo."} A mode is changed only over that connection, so nothing was changed.`;
+  const keeper = (paseo: PaseoApi) => ({ paseo, compactor, approvals, changed: changedModel, setMode, unreachable });
   /** After a move to another provider in Paseo's picker. Call after `keepModel`: a Claude chat is given its role again from team.toml. */
   const safeguard = async (paseo: PaseoApi, board: Board, name: string, agentId: string) => {
     if (!chatsOf(board).some(([, id]) => id === agentId)) return;

@@ -51,7 +51,7 @@ export const REASONS = {
 export type ReasonId = keyof typeof REASONS;
 type Reason = { user?: keyof typeof USER_DECIDES; remote?: true };
 /** `local`: a push that certainly stays in the workspace, whatever its words say. */
-export type Stop = { id: ReasonId; why: string; user: boolean; local?: boolean; /** What a push would send, as things are when judged. */ sends?: string; /** It only reads there; it is stopped for what could not be read. */ reads?: true; /** A push or a pull request: only its target makes it a change of production, and `user` says so already. */ byTarget?: true; /** A push whose target could not be worked out: any word for production in the command but a title counts. */ unaimed?: true };
+export type Stop = { id: ReasonId; why: string; user: boolean; local?: boolean; /** What a push would send, as things are when judged. */ sends?: string; /** It only reads there; it is stopped for what could not be read. */ reads?: true; /** A push or a pull request: only its target makes it a change of production, and `user` says so already. */ byTarget?: true; /** A push whose target could not be worked out: any word for production in the command but a title counts. */ unaimed?: true; /** What a delete takes if a variable in it is empty. Words only. */ stake?: string };
 
 export const stopped = (id: ReasonId, why: string, user = !!(REASONS[id] as Reason).user): Stop => ({ id, why, user });
 

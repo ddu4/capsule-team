@@ -5,6 +5,7 @@ import { createContext, Fragment, useContext, useState, type ReactNode } from "r
 import { ActivityIndicator, Pressable, Text, View, type TextInputProps } from "react-native";
 
 import { infoBlue, toneOf, type Tone } from "./states.ts";
+import type { pressGate } from "./status.ts";
 
 export function ago(at: string) {
   const minutes = Math.round((Date.now() - Date.parse(at)) / 60_000);
@@ -14,6 +15,8 @@ export function ago(at: string) {
 type Ui = { theme: PluginTheme; compact: boolean };
 export const UiContext = createContext<Ui | null>(null);
 export const useUi = () => useContext(UiContext)!;
+/** Set around the cards: buttons there do not take two presses in quick succession. */
+export const Presses = createContext<ReturnType<typeof pressGate> | null>(null);
 
 export const useColor = () => {
   const c = useUi().theme.colors;
@@ -60,8 +63,9 @@ export function Fold({ title, open, onPress }: { title: string; open: boolean; o
 export function Button({ label, onPress, kind = "secondary", icon, disabled, busy }: { label: string; onPress(): void; kind?: "primary" | "secondary" | "plain"; icon?: string; disabled?: boolean; busy?: boolean }) {
   const { theme: { colors, fontSize } } = useUi();
   const color = kind === "primary" ? colors.accentForeground : colors.foreground;
+  const gate = useContext(Presses);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled || !!busy }} disabled={disabled || busy} onPress={onPress}
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled || !!busy }} disabled={disabled || busy} onPress={gate ? () => gate.press(onPress) : onPress}
       style={({ pressed }) => ({ minHeight: 36, paddingVertical: 7, paddingHorizontal: kind === "plain" ? 8 : 14, borderRadius: 8, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
         backgroundColor: kind === "primary" ? colors.accent : kind === "secondary" ? colors.surface2 : "transparent", opacity: disabled ? 0.45 : pressed ? 0.75 : 1 })}>
       {busy ? <ActivityIndicator size="small" color={color} /> : icon ? <Icon name={icon} size={16} color={color} /> : null}

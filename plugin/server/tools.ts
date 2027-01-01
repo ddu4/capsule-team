@@ -14,7 +14,7 @@ import { TYPES, isClosedStatus, type Board } from "./core/board.ts";
 import { cloneModel, copyLabel, copyLimit, copyName, noRoom, registerCopy, removeCopy, sweepCopies } from "./copies.ts";
 import { baseOf, commitsBy, commitsSince, elsewhere, headOf, UNKNOWN, unverifiable } from "./git.ts";
 import { branchOf, land, landRefusal, markTree, mergingNow, prepareTree, treeBase } from "./trees.ts";
-import { claimOf, closeQuestion, noteRound, openMark, openSentence, startCount } from "./finish.ts";
+import { checksQuestion, claimOf, closeQuestion, noteRound, openMark, openSentence, startCount } from "./finish.ts";
 import { askedOf, askOf, askSkip, backlogDone, blocking, blocksDespiteNone, NO_FINDINGS, keepFindings, saveMustFix, mustPoints, evidenced, NOT_SHOWN, authorDone, cancelGate, checkSeats, closeBlock, epoch, revert, reviewSkills, reviewsOf, settle, settledLine, settleGate, toLand, withdraw, findingsPath, gateLine, gatedNow, gateOf, notFixed, notReviewed, restart, setGate, subOf, unanswered, verdict, type Hand } from "./gates.ts";
 import { envelope, header, NOT_THE_USER, reportMessage, type Depth } from "./instructions.ts";
 import { seatTool } from "./tool-name.ts";
@@ -39,7 +39,7 @@ import { busy, changeStaff, FROM_COPY, offDuty, settleStaff, tellSeat } from "./
 import type { Models } from "./asked.ts";
 import { addRule, handWrittenAfter, readRules, ruleLast, rulesBody, rulesChanged, saidByHand, saidIn } from "./team-rules.ts";
 import { userMessage } from "./user-words.ts";
-import { deliver, agentOf, findTeam, identityOf, paseoLocal, setExtraFiles, setWork, unreported, workOf, type Identity } from "./team.ts";
+import { deliver, NotSent, agentOf, findTeam, identityOf, paseoLocal, setExtraFiles, setWork, unreported, workOf, type Identity } from "./team.ts";
 import { askAgain, news, told } from "./told.ts";
 import { pageText, teamPage } from "./page.ts";
 import { usedLine } from "./used.ts";
@@ -488,7 +488,8 @@ export function teamTools(approvals: Approvals, compactor: Compactor, watch?: Wa
         const member = a.now ? await answered(agentOf(ctx.paseo, board.local().seats?.[a.seat])) : undefined;
         const cutNote = a.now ? followUpCut(unreported(board, a.seat).map((r) => r.id).filter((x) => x !== id)) : undefined;
         const overtakes = a.now ? { id, waits: false, stayed: false } : undefined;
-        const how = await deliver(ctx.paseo, board, seat, [text, now.text, update?.text].filter(Boolean).join("\n\n"), approvals.reported, compactor, cutNote, overtakes);
+        const how = await deliver(ctx.paseo, board, seat, [text, now.text, update?.text].filter(Boolean).join("\n\n"), approvals.reported, compactor, cutNote, overtakes, () => (stale() ? "gone" : false));
+        if (how === "not sent") return { text: `${id} was changed or cancelled while this was being sent. Nothing was sent; look at the board and decide again.` };
         delivered = true;
         if (stale()) { // sent, but it is outdated now: take it back where it waits
           const agent = board.local().seats?.[a.seat];
@@ -512,7 +513,7 @@ export function teamTools(approvals: Approvals, compactor: Compactor, watch?: Wa
           : behind ? "No report on the round before this will come (it would be refused), only one after this follow-up." : "Its report will arrive as a message.";
         const temporary = copy ? ` ${copy} is a temporary clone of ${seat.copyOf}, on ${seat.model}${seat.thinking ? ` with reasoning effort ${seat.thinking}` : ""}: it is gone when ${id} is closed or cancelled.${into ? ` It works in its own worktree, on branch ${board.copies()[copy]?.branch}; closing as done merges what passed its review.${leftover}` : ""}` : "";
         const waitsAs = how !== "compacting" ? "" : compactor.gated(board.local().seats?.[a.seat] ?? "") ? `is held for ${a.seat}: Capsule does not see its chat, so it is sent once it does, at the latest 10 minutes after its turn ends` : `is waiting for ${a.seat}, whose long history is compacted first`;
-        const answer = `${id} ${how === "budget" ? `waits for ${a.seat}: the team's budget is used up, and nothing new starts until the user raises or restarts it. It is sent then; do not send it again` : waitsAs || (how === "started" ? `started ${a.seat}` : how === "queued" ? `queued for ${a.seat}, which is still working` : how === "cut" ? `interrupted ${a.seat}'s turn and was delivered` : `sent to ${a.seat}`)}.${temporary}${dropped}${old} ${coming}${hints.length ? ` Note: ${hints.join(". ")}.` : ""}`;
+        const answer = `${id} ${how === "budget" ? `waits for ${a.seat}: the team's budget is used up, and nothing new starts until the user raises or restarts it. It is sent then; do not send it again` : waitsAs || (typeof how === "object" ? how.anew : how === "started" ? `started ${a.seat}` : how === "queued" ? `queued for ${a.seat}, which is still working` : how === "cut" ? `interrupted ${a.seat}'s turn and was delivered` : `sent to ${a.seat}`)}.${temporary}${dropped}${old} ${coming}${hints.length ? ` Note: ${hints.join(". ")}.` : ""}`;
         // With no call to answer, what was noticed stays for the next one.
         return { text: held?.auto ? answer : withNoticed(board, me.root, answer) };
       } catch (e) {
@@ -521,7 +522,7 @@ export function teamTools(approvals: Approvals, compactor: Compactor, watch?: Wa
         const fail = (text: string) => new Error(text, { cause: e });
         if (delivered) throw fail(`${ref} was sent to ${a.seat}, but what follows the send failed: ${why}. Do not send it again; look at the board.`);
         // Giving up on a call does not stop it: the message may still arrive, so nothing is taken back and no second send is invited.
-        const unknown = /did not answer within|may still|timed out|timeout|disconnect|connection closed|client (is )?closed/i.test(why);
+        const unknown = !(e instanceof NotSent) && /did not answer within|may still|timed out|timeout|disconnect|connection closed|client (is )?closed/i.test(why);
         const failed = unknown ? `It is not known whether ${ref} reached ${a.seat}: ${why}.` : `${ref} was not sent to ${a.seat}: ${why}.`;
         if (stale()) throw fail(`${failed} ${id} was changed or cancelled meanwhile; look at the board.`);
         if (unknown) {
@@ -713,6 +714,11 @@ export function teamTools(approvals: Approvals, compactor: Compactor, watch?: Wa
         if (gaps.length && !askedShown.has(askKey)) {
           askedShown.add(askKey);
           throw new Error(`Not sent: these points do not say how you saw the fault:\n${gaps.join("\n")}\nReport again with every point, as must_fix: [{point, shown}]. shown: the steps or command, or the quoted passage or wrong number with its source; what came out; what should have. A point still without it counts as a note.`);
+        }
+        const unchecked = sub ? undefined : checksQuestion(id, status, r.checks, workOf(board, id));
+        if (unchecked && !askedShown.has(`${askKey}|checks`)) {
+          askedShown.add(`${askKey}|checks`);
+          throw new Error(unchecked);
         }
         // Where Paseo does not show its queue, an answer counts as unread: given twice is better than closed away.
         const unheard = holdReport(board, me.seat, id, sent, queue ? waits : (text) => waits(text) ?? text);

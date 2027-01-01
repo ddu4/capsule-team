@@ -1,7 +1,7 @@
 // Done is a claim, and nothing new: what Capsule asks before work counts as finished (server/finish.ts).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Board } from "../server/core/board.ts";
@@ -42,13 +42,41 @@ test("a close is asked back once when the report says it is not finished; the se
   assert.equal(k.status("A-001"), "done: closed with: not finished; as far as it goes");
 });
 
+test("a done report without the checks field is sent back once, before anything is saved; the second goes through", async (t) => {
+  const k = await team(t);
+  await k.assign({ acceptance: ["a", "b", "c"] });
+  const sent = k.sent.length, board = readFileSync(join(k.root, ".team/board.md"), "utf8");
+  const learned = { decisions: [{ choice: "Cookies", why: "simple" }], nothing_learned: undefined };
+  await assert.rejects(k.report("A-001", learned), /3 checks were agreed for A-001 and this report has no checks field.*with checks: what was run and what came out/);
+  assert.equal(k.sent.length, sent);
+  assert.equal(readFileSync(join(k.root, ".team/board.md"), "utf8"), board);
+  assert.equal(existsSync(join(k.root, ".team/out/A-001-api.md")), false);
+  assert.equal(workOf(k.board(), "A-001").said, undefined);
+  assert.match(await k.report("A-001", learned), /API-DEC-001/);
+  await assert.rejects(k.close("A-001"), /3 checks were agreed and its report lists none/);
+  // A follow-up is a new request: asked about again.
+  await k.assign({ follow_up: "A-001", ask: "Again" });
+  await assert.rejects(k.report("A-001", { checks: "  " }), /no checks field/);
+  await k.report("A-001", { checks: "npm test: 4 passed" });
+});
+
+test("an explicit none, a report that is not done, and work without agreed checks are not sent back", async (t) => {
+  const k = await team(t);
+  await k.assign({ acceptance: ["a"] });
+  await k.report("A-001", { checks: "none" });
+  await k.assign({ acceptance: ["a"] });
+  await k.report("A-002", { status: "blocked" });
+  await k.assign();
+  await k.report("A-003");
+});
+
 test("agreed checks and a report that lists none: asked back once, kept over a follow-up; a report with checks closes at once", async (t) => {
   const k = await team(t);
   await k.assign({ acceptance: ["npm test passes", "the page loads"] });
   await k.report("A-001", { checks: "None." });
   await assert.rejects(k.close("A-001"), /2 checks were agreed and its report lists none.*"closed with: no checks listed"/s);
   await k.assign({ follow_up: "A-001", ask: "Run them" });
-  await k.report("A-001");
+  await k.report("A-001", { checks: "none run" });
   await assert.rejects(k.close("A-001"), /report lists none/);
   await k.close("A-001");
   assert.equal(k.status("A-001"), "done: closed with: no checks listed");
@@ -94,7 +122,7 @@ test("a required review holds, and the question about checks comes after it", as
   const k = await team(t);
   await k.assign({ acceptance: ["a"], review: "web" });
   k.commit();
-  await k.report("A-001");
+  await k.report("A-001", { checks: "none" });
   await assert.rejects(k.close("A-001"), /Only the user can skip it|Wait for the result/);
   assert.equal(workOf(k.board(), "A-001").asked, undefined);
   const review = /\[assignment: (A-\d+) /.exec(k.sent.filter((s) => s.to === "web").at(-1)!.text)![1];

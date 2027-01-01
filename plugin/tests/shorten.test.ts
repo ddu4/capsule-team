@@ -4,9 +4,10 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path";
 import { test } from "node:test";
 import { Board } from "../server/core/board.ts";
+import { ownAutoCompact } from "../server/claude-settings.ts";
 import { chooseShorten, claudeShortenOf, ownModel, saveShorten, shortenOf } from "../server/shorten.ts";
 import { chatOf } from "../server/windows.ts";
-import { ANY_LUNA, CLAUDE_MIN_WINDOW, CLAUDE_SHORTEN, claudeShortenAt, claudeWindow, COMPACT, offersCompact, SHORTEN, shortenAt } from "../shared/team.ts";
+import { ANY_LUNA, canCompact, CLAUDE_MIN_WINDOW, CLAUDE_SHORTEN, claudeShortenAt, claudeWindow, COMPACT, offersCompact, SHORTEN, shortenAt } from "../shared/team.ts";
 import { setUp } from "./paseo.ts";
 
 const UP_TO_200 = [60_000, 80_000, 120_000, 160_000, 200_000];
@@ -185,6 +186,12 @@ test("a choice must fit the model, and the usual size can always be taken back",
   assert.equal(ownModel({ view: () => ({ compacting: false, held: null, model: null, thinking: null, last: null }) }, x.root, luna), COMPACT.model);
 });
 
+test("the Compact button: an idle Claude member from 80k, a Copilot member as before, no other", () => {
+  const m = (model: string, contextUsed: number, status: "idle" | "resting" | "working" | "compacting" = "idle") => canCompact({ model, contextUsed, status, held: null, cacheExpired: false });
+  assert.deepEqual([m("claude/c", 80_000), m("claude/c", 79_999), m("claude/c", 200_000, "working"), m("claude/c", 200_000, "compacting"), m("codex/x", 200_000)], [true, false, false, false, false]);
+  assert.deepEqual([m("copilot/s", 119_999), m("copilot/s", 120_000), m("copilot/s", 120_000, "resting"), m("copilot/s", 120_000, "working")], [false, true, true, false]);
+});
+
 test("a card offers to shorten from the member's own limit", () => {
   const m = (contextUsed: number, at: number) => ({ contextUsed, cacheExpired: false, shorten: { at, saved: null, sizes: [] } });
   assert.deepEqual([offersCompact(m(90_000, 80_000)), offersCompact(m(150_000, 200_000)), offersCompact(m(200_000, 200_000))], [true, false, true]);
@@ -200,6 +207,34 @@ test("a Claude member's sizes, and no window under the 100000 that Claude Code w
   assert.equal(claudeShortenAt(60_000, 1_000_000).at, 80_000, "a size chosen on Copilot");
   for (const s of CLAUDE_SHORTEN) assert.ok(claudeWindow(s) >= CLAUDE_MIN_WINDOW, String(s));
   assert.equal(claudeWindow(80_000), 113_000);
+});
+
+test("a size saved under a model's plain or Bedrock name counts for both, the smallest of them, and for no other model", async (t) => {
+  const x = setUp(t);
+  await x.create();
+  const file = join(x.root, "claude/settings.json");
+  const saved = (modelSettings: Record<string, number>, model: string) => {
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, JSON.stringify({ modelSettings: Object.fromEntries(Object.entries(modelSettings).map(([k, v]) => [k, { autoCompactWindow: v }])) }));
+    return ownAutoCompact(x.root, model).window;
+  };
+  const plain = "claude-sonnet-4-5-20250929", us = `us.anthropic.${plain}-v1:0`, global = `global.anthropic.${plain}-v1:0`;
+  for (const [key, model] of [[plain, us], [plain, global], [us, plain], [global, us], [plain, `${us}[1m]`], ["claude-opus-4-6", "us.anthropic.claude-opus-4-6-v1"]]) {
+    assert.equal(saved({ [key]: 150_000 }, model), 150_000, `${key} for ${model}`);
+  }
+  assert.equal(saved({ [plain]: 400_000, [us]: 150_000 }, plain), 150_000);
+  assert.equal(saved({ [plain]: 150_000, [us]: 400_000 }, us), 150_000);
+  writeFileSync(file, JSON.stringify({ modelSettings: { [us]: { autoCompactWindow: "auto" }, [plain]: { autoCompactWindow: 150_000 } } }));
+  assert.equal(ownAutoCompact(x.root, us).window, 150_000);
+  // Claude Code may not match the names, so the card's usual size does not rely on it.
+  const of = (model: string) => claudeShortenOf(x.root, "api", model).claude;
+  writeFileSync(file, JSON.stringify({ modelSettings: { [plain]: { autoCompactWindow: 150_000 } } }));
+  assert.deepEqual([of(us), of(plain)], [{ window: 150_000, yours: 117_000 }, { window: null, yours: 117_000 }]);
+  writeFileSync(file, JSON.stringify({ autoCompactWindow: 130_000, modelSettings: { [plain]: { autoCompactWindow: 150_000 } } }));
+  assert.equal(of(us).window, 130_000);
+  for (const other of ["claude-sonnet-4-5-20250101", "claude-sonnet-4-20250929", "claude-opus-4-5-20250929", `us.anthropic.${plain}-v2:0`, `${plain}[1m]`]) {
+    assert.equal(saved({ [other]: 150_000 }, us), undefined, other);
+  }
 });
 
 test("the user's own Claude Code settings: a smaller size stays until one is picked, and the card says what decides", async (t) => {

@@ -1,13 +1,60 @@
 // A change of who is on a team never runs beside another one, or beside a message with work for a member.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 
-/** How long a call to Paseo may take before what waits behind it goes on. */
-export const WAIT = { paseo: 60_000 };
+/** How long a call to Paseo may take before what waits behind it goes on. `reload`: of a chat, which takes minutes where its log is large. */
+export const WAIT = { paseo: 60_000, reload: 300_000 };
 
-export function answered<T>(call: Promise<T>): Promise<T> {
+/** A reload that is still running: a second one must not be sent. */
+export class StillReloading extends Error {}
+
+type Reloads = {
+  refreshAgent(agentId: string, requestId?: string): Promise<unknown>;
+  subscribeRawMessages?(handler: (message: any) => void): () => void;
+};
+
+/** Chats whose reload was given up on and has not answered: none is asked for a second one. */
+const unanswered = new WeakMap<Reloads, Set<string>>();
+
+/** Reloads a chat. Paseo's client stops listening after 60 s, while the reload goes on: its answer is awaited here by the request's id. */
+export async function reload(client: Reloads, agentId: string): Promise<void> {
+  const open = unanswered.get(client) ?? new Set<string>();
+  unanswered.set(client, open);
+  if (open.has(agentId)) throw new StillReloading("An earlier reload of the chat has not answered yet.");
+  const requestId = randomUUID();
+  let done!: () => void, failed!: (e: Error) => void, timer: ReturnType<typeof setTimeout> | undefined;
+  const later = new Promise<void>((ok, no) => { done = ok; failed = no; });
+  later.catch(() => undefined);
+  const off = client.subscribeRawMessages?.((m) => {
+    if (m.payload?.requestId !== requestId) return;
+    // Named as the client names it: by the name a caller tells Paseo's refusal from no answer.
+    if (m.type === "rpc_error") failed(Object.assign(new Error(m.payload.error), { name: "DaemonRpcError" }));
+    else if (m.type === "status" && m.payload.status === "agent_refreshed") done();
+  });
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      open.add(agentId);
+      reject(new StillReloading(`The reload of the chat did not answer within ${WAIT.reload / 1000} s and may still be running.`));
+    }, WAIT.reload);
+  });
+  const call = client.refreshAgent(agentId, requestId).then(() => undefined, (e: Error) => {
+    if (off && /No response to refresh_agent_request/.test(e.message)) return later;
+    throw e;
+  });
+  const answer = Promise.race([call, later]);
+  // Listened for also after giving up, so that the chat can be reloaded again once Paseo has answered.
+  void answer.catch(() => undefined).then(() => { open.delete(agentId); off?.(); });
+  try {
+    await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function answered<T>(call: Promise<T>, wait = WAIT.paseo): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Paseo did not answer within ${WAIT.paseo / 1000} s. What was asked of it may still happen: look before you try again.`)), WAIT.paseo);
+    timer = setTimeout(() => reject(new Error(`Paseo did not answer within ${wait / 1000} s. What was asked of it may still happen: look before you try again.`)), wait);
   });
   return Promise.race([call, late]).finally(() => clearTimeout(timer));
 }

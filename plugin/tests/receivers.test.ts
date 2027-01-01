@@ -15,7 +15,7 @@ import { MARK, opening } from "../server/requests.ts";
 import { changeByUser } from "../server/staff.ts";
 import { openTeam } from "../server/team.ts";
 import { IDENTITY, readEvents } from "../shared/team.ts";
-import { CLAUDE_STARTED as CLAUDE_OPTIONS, setUp, request, spender, type Agent } from "./paseo.ts";
+import { CLAUDE_STARTED as CLAUDE_OPTIONS, setUp, request, screenCalls, spender, type Agent } from "./paseo.ts";
 import { another, readBudget, setBudget } from "../server/budget.ts";
 import { lookAtBudget } from "../server/budget-run.ts";
 import { staffing } from "../server/queue.ts";
@@ -1517,7 +1517,7 @@ test("opening the Events page asks no chat, so a chat that does not answer holds
   x.list("a\tAlpha\nb\tBeta\n");
   await x.pass();
   const handlers = new Map<string, (input: any, context: any) => Promise<any>>();
-  const stop = contribute({ handle: (rpc: { name: string }, fn: any) => void handlers.set(rpc.name, fn), addHook: () => {}, notifications: x.notifications } as never) as () => Promise<void>;
+  const stop = contribute({ handle: screenCalls(handlers), addHook: () => {}, notifications: x.notifications } as never) as () => Promise<void>;
   t.after(stop);
   const asked: string[] = [];
   const paseo = { ...x.paseo, agents: { ...x.paseo.agents, ref: (id: string) => { asked.push(id); return { queue: { list: () => new Promise(() => {}) }, refresh: () => new Promise(() => {}) }; } } };

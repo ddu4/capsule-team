@@ -7,7 +7,7 @@ import type { PluginNotifications } from "@getpaseo/plugin/server";
 import { Compactor, entries, readEvents, type Host } from "../server/compaction.ts";
 import { Board } from "../server/core/board.ts";
 import { COMPACT_COMMAND, envelope } from "../server/instructions.ts";
-import { WAIT } from "../server/queue.ts";
+import { reload, StillReloading, WAIT } from "../server/queue.ts";
 import { oweSkills } from "../server/skills.ts";
 import { remember } from "../server/supervisor.ts";
 import { CLAUDE_OPTIONS } from "../server/team.ts";
@@ -85,7 +85,7 @@ function setUp(t: TestContext, { tokens, warm = false, status = "closed", model 
   const lines = readFileSync(log, "utf8").trim().split("\n");
   write(log, `${[...lines.slice(0, -1), JSON.stringify({ ...JSON.parse(lines.at(-1)!), agentId: "sub" })].join("\n")}\n`);
   const effort = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).findLast((e) => e.type === "session.model_change").data.reasoningEffort;
-  return { root, log, effort, emit, agent, steps, sent, answers, notes, on, paseo, pick, make, compactor: make(), last: () => entries(root).at(-1)! };
+  return { root, log, effort, emit, agent, steps, sent, answers, notes, on, paseo, client: client as any, pick, make, compactor: make(), last: () => entries(root).at(-1)! };
 }
 const FULL = [`switch to ${COMPACT.model}`, "compact", `switch to ${OWN} high`, `deliver on ${OWN}`];
 
@@ -653,8 +653,8 @@ test("the first message after a compaction goes out with the role and the open r
   assert.match(x.sent.at(-1)!, /^\[after compaction\][\s\S]*You are the "api" member[\s\S]*- A-001 api \[open\]: Add login[\s\S]*go$/);
 });
 
-/** The chat's session is closed by /compact, as when Paseo's refresh fails: every model call throws until a reload works. `failing`: how many reloads fail. */
-function closing(t: TestContext, { failing = 0, status = "error", error = "copilot session is closed", ...setup }: Partial<Setup> & { failing?: number; status?: string; error?: string } = {}) {
+/** The chat's session is closed by the first /compact (`every` one), as when Paseo's refresh fails: every model call throws until a reload works. `failing`: how many reloads fail. */
+function closing(t: TestContext, { failing = 0, every = false, status = "error", error = "copilot session is closed", ...setup }: Partial<Setup> & { failing?: number; every?: boolean; status?: string; error?: string } = {}) {
   t.mock.method(console, "error", () => {});
   const x = setUp(t, { tokens: 60_000, waits: { turn: 240_000 }, ...setup });
   const chat = { closed: false, queue: [] as { id: string; text: string; state: string }[] };
@@ -664,7 +664,7 @@ function closing(t: TestContext, { failing = 0, status = "error", error = "copil
     withdraw: async (id: string) => { chat.queue = chat.queue.filter((i) => i.id !== id); return { withdrawn: true }; },
   } });
   x.on.step = async (step) => {
-    if (step === "compact") {
+    if (step === "compact" && (every || x.steps.filter((s) => s === "compact").length === 1)) {
       chat.closed = true;
       chat.queue.push({ id: "c", text: COMPACT_COMMAND, state: "queued" });
       x.agent.status = status;
@@ -680,7 +680,7 @@ function closing(t: TestContext, { failing = 0, status = "error", error = "copil
 }
 
 for (const role of ["seat", "supervisor"]) {
-  test(`a chat closed during compaction is reopened once, gets its model back and the ${role}'s held message once`, async (t) => {
+  test(`a chat closed during compaction is reopened once, shortened after all, and the ${role}'s held message goes once`, async (t) => {
     const x = closing(t);
     Object.assign(x.agent.metadata[IDENTITY], role === "supervisor" ? { role, seat: role } : {});
     assert.equal(await x.compactor.wake(x.paseo, "a1", "[report] first"), "compacting");
@@ -691,10 +691,117 @@ for (const role of ["seat", "supervisor"]) {
     assert.doesNotMatch(x.sent[0], /\/compact/);
     assert.deepEqual(x.chat.queue, []);
     assert.deepEqual([x.agent.model, x.effort()], [OWN, "high"]);
-    assert.equal(x.steps.filter((s) => s === "compact").length, 1);
-    assert.equal(x.notes.length, 0);
+    assert.equal(x.steps.filter((s) => s === "compact").length, 2);
+    assert.equal(x.steps.filter((s) => s === `switch to ${OWN} high`).length, 1);
+    assert.deepEqual([x.last().compacted, x.last().error, x.notes.length], [true, null, 0]);
   });
 }
+
+test("a chat that closes again on the second try is said not to be shortened, and no third try follows", async (t) => {
+  const x = closing(t, { every: true });
+  await x.compactor.wake(x.paseo, "a1", "go");
+  await until(() => x.sent.length > 0 && !x.compactor.active("a1"));
+  await settle(150);
+  assert.deepEqual([x.steps.filter((s) => s === "compact").length, x.reloads(), x.sent.length, x.agent.model], [2, 2, 1, OWN]);
+  assert.equal(x.last().compacted, false);
+  assert.match(x.last().error!, /^Capsule reloaded its chat and tried once more: copilot session is closed/);
+  assert.deepEqual(x.notes.map((n) => n.title), ["api was not shortened"]);
+});
+
+/** A reload that Paseo's client gives up on after 60 s; `answers`: the daemon's answer comes after this many ms. */
+function slowReload(t: TestContext, answers?: number) {
+  const x = closing(t), before = { ...WAIT };
+  Object.assign(WAIT, { paseo: 30, reload: answers ? 20_000 : 60 });
+  t.after(() => Object.assign(WAIT, before));
+  let heard: (m: unknown) => void = () => {};
+  Object.assign(x.client, {
+    subscribeRawMessages: (handler: typeof heard) => { heard = handler; return () => {}; },
+    refreshAgent: async (_id: string, requestId: string) => {
+      x.steps.push("reload");
+      if (answers) setTimeout(() => { x.chat.closed = false; x.agent.status = "idle"; heard({ type: "status", payload: { status: "agent_refreshed", requestId } }); }, answers);
+      throw new Error("No response to refresh_agent_request after 60000ms");
+    },
+  });
+  return x;
+}
+
+test("while one chat reloads slowly, another member gets its message, and the late answer counts", async (t) => {
+  const x = slowReload(t, 400), other: string[] = [], ref = x.paseo.agents.ref;
+  x.paseo.agents.ref = (id: string) => (id === "a2" ? { ...ref(), refresh: async () => ({ agent: { id: "a2", provider: "copilot", status: "idle", metadata: {}, pendingPermissions: [] } }), send: async (text: string) => { other.push(text); } } : ref());
+  await x.compactor.wake(x.paseo, "a1", "go");
+  await until(() => x.reloads() === 1);
+  await x.compactor.wake(x.paseo, "a2", "meanwhile");
+  assert.deepEqual([other, x.sent], [["meanwhile"], []]);
+  await until(() => x.sent.length > 0 && !x.compactor.active("a1"));
+  assert.deepEqual([x.reloads(), x.sent.length, x.agent.model, x.last().compacted], [1, 1, OWN, true]);
+  assert.equal(x.steps.filter((s) => s === `switch to ${OWN} high`).length, 1);
+});
+
+test("a reload that never answers is not sent again; the user is told and the message goes out once the chat opens", async (t) => {
+  const x = slowReload(t);
+  await x.compactor.wake(x.paseo, "a1", "go");
+  await until(() => !!x.compactor.view(x.root, "a1").held);
+  await settle(150);
+  assert.equal(x.reloads(), 1);
+  assert.match(x.compactor.view(x.root, "a1").held!, /has not answered in .* Capsule sends no second one/);
+  x.chat.closed = false;
+  x.agent.status = "idle";
+  await until(() => x.sent.length > 0 && !x.compactor.active("a1"));
+  assert.deepEqual([x.sent.length, x.reloads(), x.agent.model], [1, 1, OWN]);
+});
+
+test("a reload is waited for past the 60 s of Paseo's client, up to 5 minutes", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const after = async (ms: number) => { t.mock.timers.tick(ms); for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+  let heard: (m: unknown) => void = () => {}, requestId = "", state = "waiting";
+  const client = {
+    subscribeRawMessages: (handler: typeof heard) => { heard = handler; return () => {}; },
+    refreshAgent: (_id: string, request?: string) => { requestId = request!; return new Promise((_, no) => setTimeout(() => no(new Error("No response to refresh_agent_request after 60000ms")), 60_000)); },
+  };
+  const run = () => { state = "waiting"; void reload(client, "a1").then(() => { state = "done"; }, (e) => { state = e.name === "Error" && e instanceof StillReloading ? "still reloading" : e.message; }); };
+  run();
+  await after(60_000);
+  await after(69_000);
+  assert.equal(state, "waiting");
+  heard({ type: "status", payload: { status: "agent_refreshed", requestId } });
+  await after(1);
+  assert.equal(state, "done");
+  run();
+  await after(60_000);
+  await after(240_000);
+  assert.equal(state, "still reloading");
+  const first = requestId;
+  run();
+  await after(1);
+  assert.deepEqual([state, requestId], ["still reloading", first], "no second one while the first is open");
+  heard({ type: "status", payload: { status: "agent_refreshed", requestId } });
+  await after(1);
+  run();
+  await after(1);
+  assert.notEqual(requestId, first);
+});
+
+test("what the user did during a slow reload stays: no second try, and their model", async (t) => {
+  const x = slowReload(t, 300);
+  await x.compactor.wake(x.paseo, "a1", "go");
+  await until(() => x.reloads() === 1);
+  x.pick("claude-opus-5.6");
+  x.emit("user.message", { content: "stop that" });
+  await until(() => x.sent.length > 0 && !x.compactor.active("a1"));
+  assert.deepEqual([x.steps.filter((s) => s === "compact").length, x.agent.model, x.notes.length], [1, "claude-opus-5.6", 0]);
+});
+
+test("a second try that the log shows as done is not called a failure, though someone wrote right after", async (t) => {
+  const x = closing(t), before = x.on.step!;
+  x.on.step = async (step) => {
+    const done = await before(step);
+    if (step === "compact" && x.steps.filter((s) => s === "compact").length === 2) x.emit("user.message", { content: "hi" });
+    return done;
+  };
+  await x.compactor.wake(x.paseo, "a1", "go");
+  await until(() => x.sent.length > 0 && !x.compactor.active("a1"));
+  assert.deepEqual([x.last().compacted, x.last().error, x.notes.length], [true, null, 0]);
+});
 
 /** /compact starts, and somebody else's "Reload agent" resumes the chat before an end of it is logged. As Copilot does, the stand-in writes the reload's lines only when the chat is next used. */
 function reloading(t: TestContext, { wrote = false, ...resumed }: { wrote?: boolean; sessionWasActive?: boolean; alreadyInUse?: boolean } = {}) {

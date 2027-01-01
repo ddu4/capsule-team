@@ -87,7 +87,7 @@ test("assign, report and close carry one task and keep what was learned", async 
   assert.match(x.sent.at(-1)!.text, /You are the "api" member[\s\S]*\[type: task\] \[assignment: A-001 r1\][\s\S]*- npm test passes/);
   await assert.rejects(x.call(api, "assign", { seat: "web", summary: "x", ask: "y" }), /Only the supervisor/);
   const long = "because ".repeat(40);
-  const said = await x.call(api, "report", { assignment: "A-001", status: "done", result: "Route added", decisions: [{ choice: "JWT cookies", why: long }],
+  const said = await x.call(api, "report", { assignment: "A-001", status: "done", result: "Route added", checks: "npm test: 3 passed", decisions: [{ choice: "JWT cookies", why: long }],
     rejected: [{ approach: "sessions table", why: "needs a migration" }], limits: [{ limit: "Cookies are cut at 4096 bytes", learned_from: "test failure" }] });
   assert.match(said, /API-DEC-001 API-GOT-001 API-CON-001|API-DEC-001, API-GOT-001, API-CON-001/);
   assert.equal(x.sent.at(-1)!.to, "supervisor");
@@ -410,7 +410,7 @@ test("messages follow Capsule's envelope and report, with git facts from git and
   const report = (more: object = {}) => x.call(api, "report", { assignment: "A-001", status: "done", result: "Route added", nothing_learned: "routine", ...more });
   const one = commit(x.root, "api", "Add login");
   commit(x.root, "web", "Not api's");
-  await report({ sources: ["api/a.ts:1", "api/a.ts:99", "api/none.ts:1", "deadbeef1"] });
+  await report({ sources: ["api/a.ts:1", "api/a.ts:99", "api/none.ts:1", "deadbeef1"], checks: "none" });
   assert.match(x.sent.at(-1)!.text, /Sources: api\/a\.ts:1, api\/a\.ts:99 \(not found\), api\/none\.ts:1 \(not found\), deadbeef1 \(not found\)/, "unverified sources are shown, not refused");
   await report({ sources: ["api/a.ts:1", one], checks: "npm test: 3 pass" });
   assert.equal(x.sent.at(-1)!.text, ["[assignment: A-001 r1] [api → supervisor] status: done", "Result: Route added", "Checks: npm test: 3 pass", `Sources: api/a.ts:1, ${one} · Links: .team/out/A-001-api.md`,
@@ -424,7 +424,7 @@ test("messages follow Capsule's envelope and report, with git facts from git and
   api.queue = [{ id: "q", state: "queued", enqueuedAt: new Date().toISOString(), text: x.sent.at(-1)!.text }];
   await assert.rejects(report(), /has sent r3 of A-001, and you have not read it yet/);
   api.queue = [];
-  await report({ contract_impact: "GET /login is new" });
+  await report({ contract_impact: "GET /login is new", checks: "npm test: 3 pass" });
   assert.match(x.sent.at(-1)!.text, new RegExp(`r3\\] [^]*commits: ${one}, unknown whose: ${hand} · Knowledge: unchanged: routine · Contract impact: GET /login is new$`));
   assert.match(readFileSync(join(x.root, ".team/board.md"), "utf8"), /\| A-001 \| task \|/);
 });

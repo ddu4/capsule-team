@@ -25,6 +25,12 @@ export function openSentence(...texts: (string | undefined)[]): string | undefin
   return found && (found.length > 200 ? `${found.slice(0, 200)}…` : found);
 }
 
+/** The one refusal of a done report that leaves `checks` out, asked once per request. Any words are an answer, also "none". */
+export function checksQuestion(id: string, status: string, checks: string | undefined, work: Work): string | undefined {
+  if (status !== "done" || !work.agreed || checks?.trim()) return;
+  return `Not sent: ${work.agreed} ${work.agreed === 1 ? "check was" : "checks were"} agreed for ${id} and this report has no checks field. Nothing was saved. Send the whole report again with checks: what was run and what came out, or that none was run and why.`;
+}
+
 /** What stands beside a task that is closed with a check left open; "" if nothing is. */
 export function openMark(work: Work): string {
   const open = [work.said?.notDone ? "not finished" : "", work.said?.noChecks && work.agreed ? "no checks listed" : ""].filter(Boolean);

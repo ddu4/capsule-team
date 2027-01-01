@@ -1,9 +1,11 @@
 import { useRpc, type PluginScreenProps, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Loading, ScrollView, SidebarRow } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { listTeams, readRoster, SCREEN } from "../shared/team";
+import { useAsked } from "./asked";
+import { readAgain, rosterEvery } from "./status.ts";
 import { toneOf } from "./states";
 import { CreateTeam } from "./create";
 import { hasSideBySide, RosterView } from "./roster";
@@ -17,19 +19,28 @@ import { Button, Card, errorText, Picker, T, UiContext } from "./ui";
 const NEW = "new";
 const useTeams = (hostId: string, every: number) => {
   const list = useRpc(listTeams);
-  return useQuery({ queryKey: ["capsule-teams", hostId], queryFn: () => list({}), refetchInterval: every });
+  return useAsked({ queryKey: ["capsule-teams", hostId], queryFn: () => list({}), every });
 };
 
 /** Create and roster are one screen: a workspace with a team shows the roster, one without shows the form. */
 export function TeamScreen({ theme, layout, host, params, navigation }: PluginScreenProps) {
   const teams = useTeams(host.id, 5_000);
+  const queries = useQueryClient();
   const all = teams.data?.teams ?? [];
   // Switching teams stays inside the screen: opening it again with other params would stack a second copy.
   const [choice, setChoice] = useState<string | null>(null);
   useEffect(() => setChoice(params.workspaceId ?? null), [params.workspaceId]);
   const workspaceId = choice === NEW ? null : choice ?? all[0]?.workspaceId ?? null;
   const read = useRpc(readRoster);
-  const roster = useQuery({ queryKey: ["capsule-roster", host.id, workspaceId], enabled: !!workspaceId, queryFn: () => read({ workspaceId: workspaceId! }), refetchInterval: 2_000 });
+  const needsUser = all.find((t) => t.workspaceId === workspaceId)?.needsUser;
+  const roster = useAsked({ queryKey: ["capsule-roster", host.id, workspaceId], enabled: !!workspaceId, queryFn: () => read({ workspaceId: workspaceId! }), every: (data) => rosterEvery(data?.roster, needsUser) });
+  // The list of teams is small and counts what waits for the user: when that changes, the roster is read at once, also while the team rests.
+  const counted = useRef(needsUser);
+  const { refetch: readNow } = roster;
+  useEffect(() => {
+    if (counted.current !== undefined && needsUser !== counted.current) void readNow();
+    counted.current = needsUser;
+  }, [needsUser, readNow]);
   const team = workspaceId ? roster.data?.roster : null, problem = workspaceId ? roster.data?.problem : null;
   const padding = layout.compact ? 16 : 24;
   const loading = workspaceId ? roster.isPending : teams.isPending;
@@ -43,6 +54,12 @@ export function TeamScreen({ theme, layout, host, params, navigation }: PluginSc
   // With room for it, Tracking, Metrics and Events stand beside the list instead.
   const beside = (chosen === "tracking" || chosen === "metrics" || chosen === "events") && hasSideBySide(layout.compact) ? chosen : null;
   const view = beside ? null : chosen;
+  // Back from a page that stood in place of the team's: what was changed there shows at once.
+  const was = useRef(view);
+  useEffect(() => {
+    if (was.current && !view) void readNow();
+    was.current = view;
+  }, [view, readNow]);
   const split = !!team && !layout.compact && !view;
   const notice = <>
     {teams.data?.blocked ? <T size="sm" tone="danger">{teams.data.blocked}</T> : null}
@@ -59,7 +76,7 @@ export function TeamScreen({ theme, layout, host, params, navigation }: PluginSc
     : team && view === "metrics" && team.metrics ? <MetricsScreen key={team.workspaceId} roster={team} onBack={() => setSub(null)} />
     : team ? <RosterView key={team.workspaceId} roster={team} onSkills={() => setSub({ view: "skills", of: team.workspaceId })} beside={beside} onPage={(page) => setSub(page ? { view: page, of: team.workspaceId } : null)} onSettings={() => setSub({ view: "settings", of: team.workspaceId, budgetFirst: true })} openAgent={navigation && ((agentId) => navigation.openAgent({ agentId }))} />
       : problem ? <Card tone="danger"><T bold>{`${problem.name} is not available`}</T><T selectable>{problem.text}</T></Card>
-      : <CreateTeam workspaceId={workspaceId} onWorkspace={setChoice} onCreated={(id) => { void teams.refetch(); void roster.refetch(); setChoice(id); }} />;
+      : <CreateTeam workspaceId={workspaceId} onWorkspace={setChoice} onCreated={(id) => { void readAgain(queries); setChoice(id); }} />;
   return (
     <UiContext.Provider value={{ theme, compact: layout.compact }}>
       <View style={{ flex: 1, minHeight: 0, backgroundColor: theme.colors.surface0 }}>

@@ -4,6 +4,8 @@ import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
+import { useSent } from "./asked";
+import { readAgain } from "./status.ts";
 import { chooseDecides, shownName, USER_DECIDES, type Roster } from "../shared/team";
 import { toneOf } from "./states.ts";
 import { Tile } from "./tile";
@@ -21,13 +23,14 @@ function useChoose(workspaceId: string) {
   return useMutation({
     mutationFn: (on: boolean) => run({ workspaceId, on }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
 }
 
 /** Asked once of a team that never chose. */
 export function DecidesCard({ workspaceId }: { workspaceId: string }) {
   const choose = useChoose(workspaceId);
+  const sent = useSent(choose);
   return (
     <Card tone={toneOf("needs")}>
       <View style={{ gap: 4 }}>
@@ -36,8 +39,8 @@ export function DecidesCard({ workspaceId }: { workspaceId: string }) {
         <T size="sm" tone="muted">Until you choose, you are asked for everything. You can change this in the team's settings.</T>
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Button kind="primary" label="Yes" busy={choose.isPending} onPress={() => choose.mutate(true)} />
-        <Button label="No, keep asking me" disabled={choose.isPending} onPress={() => choose.mutate(false)} />
+        <Button kind="primary" label="Yes" busy={sent} onPress={() => choose.mutate(true)} />
+        <Button label="No, keep asking me" disabled={sent} onPress={() => choose.mutate(false)} />
       </View>
     </Card>
   );

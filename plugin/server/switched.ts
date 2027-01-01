@@ -43,7 +43,8 @@ const TRIES = 3;
 const MOVING = /switching providers/i;
 
 export type Keeper = { paseo: PaseoApi; compactor: Compactor; approvals: Approvals; /** team.toml took the provider of a moved chat. */ changed?: (board: Board, line: string) => unknown;
-  /** Sets a chat's mode. The SDK that hooks and handlers get cannot. */ setMode?: (agentId: string, provider: string, mode: string) => Promise<unknown> };
+  /** Sets a chat's mode. The SDK that hooks and handlers get cannot. */ setMode?: (agentId: string, provider: string, mode: string) => Promise<unknown>;
+  /** Why no mode can be set now, or nothing if it can. */ unreachable?: () => Promise<string | undefined> };
 
 /** To or from Allow All, Paseo reports Agent for a moment before the mode that was picked. */
 const PASSING = 1_000;
@@ -418,7 +419,8 @@ export async function choosePermissions(keeper: Keeper, board: Board, member: st
   const root = dirname(board.team), mine = picking(root, member);
   const seat = board.members().find((m) => m.name === member);
   if (member !== "supervisor" && !seat && !board.copies()[member]) throw new Error(`There is no member named ${member}.`);
-  const live = await agentOf(keeper.paseo, member === "supervisor" ? board.local().supervisor : board.local().seats?.[member]).then((a) => (a?.archivedAt ? undefined : a));
+  const chat = await agentOf(keeper.paseo, member === "supervisor" ? board.local().supervisor : board.local().seats?.[member]);
+  const live = chat?.archivedAt ? undefined : chat;
   const planned = member === "supervisor" ? (board.config().models?.supervisor as string | undefined) : seat?.model;
   const provider = live?.provider ?? planned?.split("/")[0];
   let picked: Mode | null = null;
@@ -426,12 +428,20 @@ export async function choosePermissions(keeper: Keeper, board: Board, member: st
     const modes = live?.availableModes?.length ? live.availableModes : (await keeper.paseo.providers.snapshot()).entries.find((e) => e.provider === provider)?.modes;
     picked = pickedMode(provider, mode, modes);
   }
+  // Only Capsule's own connection sets a mode: without it, a pick that needs a switch would be recorded and never take effect.
+  // That holds for an archived chat too, if the member's work will go on in it: a clone's, and one of another provider than the member has now, make way for a new chat.
+  const goesOn = live ?? (chat && (member === "supervisor" || (!board.copies()[member] && planned?.startsWith(`${chat.provider}/`))) ? chat : undefined);
+  const held = entryOf(root, member);
+  const target = goesOn?.provider === "copilot" ? picked?.mode ?? agentModeOf(goesOn) : goesOn?.provider === "claude" ? picked?.mode ?? (held.choice || held.was || held.pending ? "default" : undefined) : undefined;
+  const unreachable = target && target !== goesOn!.currentModeId ? await keeper.unreachable?.() : undefined;
+  if (unreachable) throw new Error(unreachable);
   // A later pick of the user overtook this one while Paseo was asked.
   if (pickOf(root, member) !== mine) return;
-  setChoice(root, member, picked, !!live);
+  // An archived chat is still in its old mode when it goes on: that is not the user's switch.
+  setChoice(root, member, picked, !!chat);
   keeper.approvals.notePermissions(root, member, picked ? `picked the ${picked.label} mode of its provider` : "picked Capsule's rules");
+  if (chat) again(chat.id);
   if (!live) return;
-  again(live.id);
   await keepSafe(keeper, board, member, live.id);
 }
 

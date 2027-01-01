@@ -11,7 +11,7 @@ import { eventsDir, paseoHome } from "./paseo-config.ts";
 export { eventsDir };
 
 /** What the user is asked to say yes to. */
-export type Ask = { id: string; at: number; action: "add" | "change" | "on"; spec: NewTrigger; /** What the card was made from. */ base: string; /** Why it is asked, from Capsule's rules. */ why: string; /** What the test found. */ found: string; /** The member Allow also lets bring in work. */ grant?: string };
+export type Ask = { id: string; at: number; action: "add" | "change" | "on" | "test"; spec: NewTrigger; /** What the card was made from. */ base: string; /** Why it is asked, from Capsule's rules. */ why: string; /** What the test found. */ found: string; /** The member Allow also lets bring in work. */ grant?: string };
 export type Settings = Numbers & { v: 1; triggers: Trigger[]; /** The user's switch for all of them: nothing is checked and nothing is sent. */ off?: boolean; asks?: Ask[]; /** Switched off by the user and then removed, or removed by them: these come back only with their yes. */ removed?: { name: string; command: string }[] };
 
 const settingsFile = (root: string) => join(eventsDir(root), "settings.json");

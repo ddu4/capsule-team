@@ -61,7 +61,8 @@ export function claudeShortenOf(root: string, member: string, model: string | nu
   const leave = saved === OWN_SHORTEN;
   // Without a choice on the card, a smaller size of the user's own setting stays.
   const kept = !leave && found.saved === null && yours !== undefined && yours < found.at;
-  const send = leave || kept ? null : claudeWindow(found.at);
+  // A size under another name of the model is sent: Claude Code may not see it.
+  const send = leave ? null : kept ? (mine.byName ? mine.window! : null) : claudeWindow(found.at);
   return {
     ...found, at: kept ? yours : found.at, window,
     claude: { window: send, ...(leave ? { own: true } : {}), ...(kept ? { yours } : {}), ...(send && yours !== undefined && yours > found.at ? { larger: true } : {}), ...(mine.env ? { env: true } : {}), ...(mine.off ? { off: true } : {}) },

@@ -1,7 +1,8 @@
 // What the roster says a member is doing, and who comes first.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { doing, questionLine } from "../client/status.ts";
+import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
+import { AGAIN, doing, HOLD, pressGate, questionLine, readAgain, rosterEvery } from "../client/status.ts";
 import type { Member, Roster } from "../shared/team.ts";
 
 const member = (more: Partial<Member> = {}) => ({ name: "games", role: "seat", agentId: "g", status: "idle", held: null, trouble: [], ...more }) as Member;
@@ -13,6 +14,63 @@ test("a state line's status word is apart from what follows it", () => {
   assert.deepEqual(stateParts("Done · checked live: it answers · answered: yes"), ["Done", " · checked live: it answers · answered: yes"]);
   assert.deepEqual(stateParts("Dropped: a duplicate"), ["Dropped", ": a duplicate"]);
   assert.deepEqual(stateParts("Dropped by you"), ["Dropped by you", ""]);
+});
+
+test("the roster is asked for less often only while nobody works and nothing waits for the user", () => {
+  const team = (...statuses: string[]) => ({ members: statuses.map((status) => member({ status } as Partial<Member>)) });
+  assert.equal(rosterEvery(team("idle", "resting", "not started"), 0), 10_000);
+  for (const status of ["starting", "working", "compacting"]) assert.equal(rosterEvery(team("idle", status), 0), 5_000, status);
+  assert.equal(rosterEvery(team("idle"), 1), 5_000);
+  assert.equal(rosterEvery(undefined), 5_000);
+});
+
+test("after an action the roster is read again until it shows what holds, then left to its usual pace", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const queries = new QueryClient();
+  t.after(() => queries.clear());
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
+  // Paseo takes 600 ms to say that the answered request is closed.
+  let now = 0, reads = 0;
+  const roster = new QueryObserver(queries, { queryKey: ["capsule-roster", "h", "w1"], queryFn: async () => { reads++; return now < 600 ? ["card"] : []; } });
+  t.after(roster.subscribe(() => {}));
+  await settle();
+  void readAgain(queries);
+  await settle();
+  assert.deepEqual(roster.getCurrentResult().data, ["card"], "the first read is too early");
+  const pass = async (until: number) => { while (now < until) { now += 100; t.mock.timers.tick(100); await settle(); } };
+  await pass(1_000);
+  assert.deepEqual(roster.getCurrentResult().data, []);
+  await pass(AGAIN.at(-1)!);
+  const done = reads;
+  await pass(20_000);
+  assert.equal(reads, done);
+  // An answer that failed: the card is still listed after the reads, the error is kept, and the card takes another answer.
+  now = 0;
+  const answer = new MutationObserver(queries, { mutationFn: async () => { throw new Error("Paseo refused"); }, onSettled: () => readAgain(queries) });
+  await assert.rejects(answer.mutate(), /refused/);
+  await settle();
+  assert.deepEqual(roster.getCurrentResult().data, ["card"]);
+  const { isSuccess, isPending, error } = answer.getCurrentResult();
+  assert.deepEqual([isSuccess, isPending, error?.message], [false, false, "Paseo refused"]);
+});
+
+test("a second press answers nothing, also on the card that takes the place of the answered one", () => {
+  let now = 0;
+  const gate = pressGate(() => now), answered: string[] = [];
+  const press = (card: string) => gate.press(() => answered.push(card));
+  gate.show(["a", "b"]);
+  press("a");
+  press("a");
+  now += 300;
+  // "a" is gone: "b" stands where it stood.
+  gate.show(["b"]);
+  now += HOLD - 1;
+  press("b");
+  assert.deepEqual(answered, ["a"]);
+  now += 1;
+  gate.show(["b"]);
+  press("b");
+  assert.deepEqual(answered, ["a", "b"]);
 });
 
 test("what needs somebody is said before what the agent happens to do", () => {

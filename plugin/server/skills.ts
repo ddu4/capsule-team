@@ -319,6 +319,15 @@ export function skillDirs(folder: string, ...before: (string | undefined)[]) {
   return [...new Set([...before.flatMap((v) => v?.split(",") ?? []), folder].map((d) => d.trim()).filter(Boolean))].join(",");
 }
 
+/**
+ * Copilot gives the descriptions of all skills 15,000 characters together and fills its list from the top: a member's team skills come last,
+ * and past the limit only their names are left. A Copilot member gets more room, unless the user set a value, in the start, in Paseo's settings or in its environment.
+ */
+export function skillBudget(request: { provider: string; env: Record<string, string> }): Record<string, string> {
+  const set = [request.env.SKILL_CHAR_BUDGET, providerEnv(request.provider, "SKILL_CHAR_BUDGET"), process.env.SKILL_CHAR_BUDGET];
+  return request.provider === "copilot" && set.every((v) => v === undefined) ? { SKILL_CHAR_BUDGET: "30000" } : {};
+}
+
 /** What a member's environment gets when it starts. `provider`: the value in Paseo's provider settings. Loading only its history changes no files. */
 export function skillsEnv(board: Board, me: { role: "supervisor" | "seat"; seat: string }, request: { purpose?: string; env: Record<string, string> }, provider?: string): Record<string, string> {
   const history = request.purpose === "history";

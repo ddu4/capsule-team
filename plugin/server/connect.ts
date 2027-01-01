@@ -63,7 +63,7 @@ class PasswordError extends Error {
   readonly line: string;
   constructor(said: string, why: string, line: string) {
     super(`${said}: ${why}`);
-    this.line = `Capsule cannot act here: ${line}`;
+    this.line = `Capsule has no connection of its own to Paseo: ${line}`;
   }
 }
 

@@ -5,6 +5,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { answerPermission, memberLabel, setPermission, type Member, type Roster } from "../shared/team";
+import { useSent, useShown } from "./asked";
+import { readAgain } from "./status.ts";
 import { useModels } from "./models";
 import { askedCard, hasModes, modeOptions, neverAsks, noModes, permissionRow, pickOption, RULES, RULES_HINT, warningOf, fieldNote, type Line as PermissionLine, type Picked, type ProviderMode } from "./permissions.ts";
 import { HOOKS, providerOf } from "./providers.ts";
@@ -48,13 +50,14 @@ export function PermissionField({ member, model, value, note, onChange }: { memb
   const toast = useToast();
   const { provider, name, modes, refetch } = useProvider(model);
   const [asking, setAsking] = useState<Picked | null>(null);
+  const shown = useShown();
   // Just after a start of Paseo the modes are not listed yet; ask again while the field waits for them.
   const waiting = hasModes(provider) && !modes.length;
   useEffect(() => {
-    if (!waiting) return;
+    if (!waiting || !shown) return;
     const timer = setInterval(() => void refetch(), 5000);
     return () => clearInterval(timer);
-  }, [waiting, refetch]);
+  }, [waiting, shown, refetch]);
   if (!model) return null;
   return (
     <View style={{ gap: 4 }}>
@@ -89,7 +92,7 @@ export function useSavePermission(workspaceId: string, member: string) {
   const queries = useQueryClient();
   return async (picked: { mode: string } | null) => {
     try { await run({ workspaceId, member, mode: picked?.mode ?? null }); }
-    finally { void queries.invalidateQueries({ queryKey: ["capsule-roster"] }); }
+    finally { void readAgain(queries); }
   };
 }
 
@@ -140,8 +143,9 @@ export function AskedCard({ member: m, roster, openAgent }: { member: Member; ro
   const answer = useMutation({
     mutationFn: (use: boolean) => run({ workspaceId: roster.workspaceId, member: m.name, mode: ask.mode, use }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["capsule-roster"] }),
+    onSettled: () => readAgain(queries),
   });
+  const sent = useSent(answer);
   const shown = askedCard(m, name, modes, memberLabel(m));
   return (
     <Card tone={toneOf("needs")}>
@@ -151,8 +155,8 @@ export function AskedCard({ member: m, roster, openAgent }: { member: Member; ro
       </View>
       <T size="sm">{shown.body}</T>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Button kind="primary" label={shown.keep} busy={answer.isPending} onPress={() => answer.mutate(false)} />
-        <Button label={shown.use} disabled={answer.isPending} onPress={() => answer.mutate(true)} />
+        <Button kind="primary" label={shown.keep} busy={sent} onPress={() => answer.mutate(false)} />
+        <Button label={shown.use} disabled={sent} onPress={() => answer.mutate(true)} />
         {m.agentId && openAgent ? <Button kind="plain" label="Open chat" onPress={() => openAgent(m.agentId!)} /> : null}
       </View>
     </Card>

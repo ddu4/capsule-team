@@ -1,8 +1,9 @@
 // The supervisor's side of Events: registering triggers, asking the user for a yes, and dealing with events.
 import { z } from "zod";
+import { createHash } from "node:crypto";
 import type { Board } from "./core/board.ts";
 import { fingerprint, runEnv, needsApproval } from "./event-run.ts";
-import { addTrigger, changeSettings, changeTrigger, draft, dropEvents, markDone, markOpen, noRoom, readSettings, readStore, removeTrigger, switchTrigger, testTrigger, writeStore, type Ask, type NewTrigger } from "./event-store.ts";
+import { addTrigger, changeSettings, changeTrigger, draft, dropEvents, markDone, markOpen, noRoom, readSettings, readStore, removeTrigger, setChecking, switchTrigger, testTrigger, writeStore, type Ask, type NewTrigger } from "./event-store.ts";
 import { closeOne, isOpen, line, mayStillRead, nameLine, toTell, unbring, type Alert, type Event, type Trigger } from "./events.ts";
 import { goesToSupervisor, receiverLine, receiverOf, storedReceiver } from "./receivers.ts";
 import { quoted, requestState } from "./requests.ts";
@@ -63,15 +64,24 @@ function basis(root: string, spec: NewTrigger): string {
 
 const drop = (root: string, name: string) => changeSettings(root, (s) => { s.asks = s.asks?.filter((q) => q.spec.name !== name); });
 
-/** One card: for the command (`why`), for a receiver that may not bring in work yet (`grant`), or both. */
+/** One card: for the command (`why`), for a receiver that may not bring in work yet (`grant`), or both. While checking is off, it also offers to switch it on. */
 async function ask(root: string, tell: Tell, action: Ask["action"], spec: NewTrigger, why: string, test: string, grant?: string): Promise<{ text: string }> {
   const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const base = basis(root, spec);
+  const off = readSettings(root)?.off;
   changeSettings(root, (s) => { s.asks = [...(s.asks ?? []).filter((a) => a.spec.name !== spec.name), { id, at: Date.now(), action, spec, base, why, found: test, ...(grant ? { grant } : {}) }]; });
-  const because = [why, grant && `${grant} would get its events and may then bring in work`].filter(Boolean).join("; and ");
-  await tell.user(`trigger-${id}`, why ? "May this trigger run?" : `May ${grant} bring in work?`, `${spec.watches || spec.name} (${often(spec)}). ${test.split("\n")[0]} You are asked because ${because}. Answer on the Team screen. Command: ${spec.command}`);
-  return { text: `Not registered yet: the user is asked, because ${because}. Tell them in chat what it watches, ${often(spec)}, what the test found and why they are asked. The card has the command: leave it out unless they ask.\nTheir answer comes as a message. End your turn.` };
+  const because = [off && "\"Check for new events\" is off", why, grant && `${grant} would get its events and may then bring in work`].filter(Boolean).join("; and ");
+  await tell.user(`trigger-${id}`, off ? "Switch on \"Check for new events\"?" : why ? "May this trigger run?" : `May ${grant} bring in work?`, `${spec.watches || spec.name} (${often(spec)}). ${test.split("\n")[0]} You are asked because ${because}. Answer on the Team screen. Command: ${spec.command}`);
+  return { text: `${action === "test" ? "Not tested yet" : "Not registered yet"}: the user is asked, because ${because}. Tell them in chat what it watches, ${often(spec)}, what the test found and why they are asked. The card has the command: leave it out unless they ask.\nTheir answer comes as a message. End your turn.` };
 }
+
+/** The triggers that would run again with the switch, apart from the one that a card replaces or switches. */
+function heldBack(root: string, q: Pick<Ask, "action" | "spec">): Trigger[] {
+  const state = readStore(root).state;
+  return (readSettings(root)?.triggers ?? []).filter((t) => t.on && !state[t.name]?.paused && (t.name !== q.spec.name || q.action === "test"));
+}
+/** A card that offers the switch carries this with its id, so that a yes counts only for the triggers it named. */
+const print = (held: Trigger[]) => createHash("sha256").update(JSON.stringify(held.map((t) => [t.name, t.command, t.every]))).digest("hex").slice(0, 8);
 
 /** The receiver's name, if giving it these events also lets it bring in work: that takes the user's yes. */
 function toGrant(board: Board, to: string): string | undefined {
@@ -101,7 +111,7 @@ export async function triggerTool(board: Board, root: string, a: Given, tell: Te
       const now = !t.on ? `off (${t.offBy ?? "?"})` : s.paused ? `paused: ${s.paused}` : s.fails ? `failing: ${s.error}` : s.ran ? "working" : "not run yet";
       return `${t.name}: ${t.watches || "(no description)"} · ${often(t)} · ${now}${t.to ? ` · ${goes(board, t.to)}` : ""}\n  ${t.command}`;
     });
-    const asked = (settings?.asks ?? []).map((q) => `${q.spec.name}: waits for the user's yes (${q.why})`);
+    const asked = (settings?.asks ?? []).map((q) => `${q.spec.name}: waits for the user's yes${q.why ? ` (${q.why})` : ""}`);
     return { text: ([...rows, ...asked].join("\n") || "No triggers.") + switchedOff(root) };
   }
   const name = nameLine(a.name ?? ""), old = all.find((t) => t.name === name);
@@ -149,13 +159,14 @@ export async function triggerTool(board: Board, root: string, a: Given, tell: Te
     ? "the user switched off or removed it before" : undefined;
   if (needs || back) {
     const why = [back, needs].filter(Boolean).join("; ");
-    if (a.action === "test") return { text: `Not run, so not tested: ${why}. add or change asks the user.` };
+    // With checking off the card is for the test itself: it asks for the switch anyway.
+    if (a.action === "test" && !settings?.off) return { text: `Not run, so not tested: ${why}. add or change asks the user.` };
     return ask(root, tell, a.action, spec, why, "Not tested.", grant);
   }
   // An unchanged command ran already: nothing to try.
   let test = "";
   if (a.action !== "change" || !same) {
-    if (settings?.off) return { text: `${a.action === "test" ? "Not run, so not tested" : "Not saved: the command could not be tested"}. ${OFF}` };
+    if (settings?.off) return ask(root, tell, a.action, spec, "", "Not tested.", a.action === "test" ? undefined : grant);
     const r = await testTrigger(board, root, { ...spec, approved: true });
     if (r.error !== undefined) return { text: `Not saved. ${failed(r.error)}` };
     test = found(r, spec.alert, spec.to && receiverLine(board, spec.to));
@@ -172,25 +183,38 @@ export async function triggerTool(board: Board, root: string, a: Given, tell: Te
 
 /** The user's answer. What it returns goes to the supervisor. */
 /** `hand` is for a card that also lets a member bring in work. */
-export async function answerAsk(board: Board, root: string, id: string, allow: boolean, hand?: Hand): Promise<string> {
+export async function answerAsk(board: Board, root: string, request: string, allow: boolean, hand?: Hand): Promise<string> {
+  const [id, shown] = request.split(".");
   const q = readSettings(root)?.asks?.find((x) => x.id === id);
   if (!q) throw new Error("That request is not there any more.");
   const { spec, action, grant } = q, what = spec.watches || spec.name;
   // A card for the receiver alone: the command ran as it is, or in the test for this card.
   const only = !!grant && !q.why;
   const ran = only && action === "change" && readSettings(root)!.triggers.find((t) => t.name === spec.name)?.command === spec.command;
-  // A yes tries the command first, so it waits for the switch.
-  if (allow && action !== "on" && !ran && readSettings(root)!.off) throw new Error("\"Check for new events\" is off, so the command cannot be tested. Switch it on, then answer.");
+  const off = !!readSettings(root)!.off;
+  // The card did not offer the switch, or named other triggers: it now shows what applies.
+  const unseen = () => off && !!readSettings(root)!.off && shown !== print(heldBack(root, q));
+  if (allow && unseen()) throw new Error("The card has changed. Look at it again before you allow it.");
   changeSettings(root, (s) => { s.asks = s.asks!.filter((x) => x.id !== id); });
-  if (!allow) return `The user said no to the trigger ${spec.name} (${line(what, 80)})${grant ? `, so ${grant} may not bring in work and nothing changed` : ""}. Do not ask again unless they bring it up.`;
+  if (!allow) return `The user said no to the trigger ${spec.name} (${line(what, 80)})${grant ? `, so ${grant} may not bring in work and nothing changed` : ""}.${off ? " \"Check for new events\" stays off." : ""} Do not ask again unless they bring it up.`;
+  // Another card may switch it on while this one's command runs: say what this request did, not how the switch is.
+  const stays = off ? " This did not switch on \"Check for new events\"." : "";
   const stale = () => basis(root, spec) !== q.base || (!!grant && (receiverOf(board, spec.to).name !== grant || !board.members().some((s) => s.name === grant && !offDuty(s))));
-  const changed = `The user said yes to the trigger ${spec.name}, but it, a script it runs or who would get it has changed since they were asked, so nothing was done. Ask again if it is still wanted.`;
-  if (stale()) return changed;
+  const changed = (done: string) => `The user said yes to the trigger ${spec.name}, but it, a script it runs or who would get it has changed since they were asked, so ${done}${stays} Ask again if it is still wanted.`;
+  if (stale()) return changed("nothing was done.");
   const full = action === "add" ? noRoom(readSettings(root)) : undefined;
-  if (full) return `The user said yes to the trigger ${spec.name}, but it is not saved. ${full}`;
+  if (full) return `The user said yes to the trigger ${spec.name}, but it is not saved. ${full}${stays}`;
+  // The switch waits until the trigger is as the card says: until then the one it replaces must not run.
   const r = action === "on" || ran ? undefined : await testTrigger(board, root, { ...spec, approved: true });
-  if (r?.error !== undefined) return `The user said yes to the trigger ${spec.name}, but it is not saved. ${failed(r.error)}`;
-  if (stale()) return changed;
+  if (r?.error !== undefined) return `The user said yes to the trigger ${spec.name}, but it is not saved.${stays} ${failed(r.error)}`;
+  if (stale()) return changed(off ? "it was not saved." : "nothing was done.");
+  if (unseen()) return `The user said yes to the trigger ${spec.name}, but the triggers that the switch would start changed while it was tested, so it was not saved.${stays} Ask again if it is still wanted.`;
+  const switchOn = () => { if (off) setChecking(root, true); };
+  const now = off ? " \"Check for new events\" is on now." : "";
+  if (action === "test") {
+    switchOn();
+    return `The user said yes: the test of ${spec.name} ran and nothing is saved.${now}\n${found(r!, spec.alert, spec.to && receiverLine(board, spec.to))}`;
+  }
   // The trigger first, with nothing awaited since it was looked at: without the grant its events come to the supervisor.
   const approved = q.why ? true : spec.approved;
   changeSettings(root, (s) => { s.removed = s.removed?.filter((x) => x.name !== spec.name && x.command !== spec.command); });
@@ -201,6 +225,8 @@ export async function answerAsk(board: Board, root: string, id: string, allow: b
     else changeTrigger(root, name, { approved });
     if (action !== "change") switchTrigger(root, name, true, by);
   }
+  switchOn();
+  const idle = staysOff(root, q);
   if (grant) {
     const still = () => {
       const t = readSettings(root)?.triggers.find((x) => x.name === spec.name);
@@ -209,14 +235,25 @@ export async function answerAsk(board: Board, root: string, id: string, allow: b
     try { await changeByUser(hand!, board, { action: "change", member: grant, brings_work: true }, still); }
     catch (e) { return `The user said yes to the trigger ${spec.name} and it was saved, but ${grant} was not allowed to bring in work (${(e as Error).message}), so it gets no events. If the trigger is still there and still wanted for it, call trigger (change, to) to ask again.`; }
   }
-  return `The user said yes: ${spec.name} (${line(what, 80)}) runs ${often(spec)}${spec.to ? `, for ${receiverLine(board, spec.to)}` : ""}.${grant ? ` ${grant} may now bring in work.` : ""}${r ? `\n${found(r, spec.alert, spec.to && receiverLine(board, spec.to))}` : ""}`;
+  return `The user said yes: ${spec.name} (${line(what, 80)}) ${idle ? "is changed and stays off" : `runs ${often(spec)}`}${spec.to ? `, for ${receiverLine(board, spec.to)}` : ""}.${now}${grant ? ` ${grant} may now bring in work.` : ""}${r ? `\n${found(r, spec.alert, spec.to && receiverLine(board, spec.to))}` : ""}`;
 }
 
+/** A change does not switch on a trigger that is off by itself. */
+const staysOff = (root: string, q: Pick<Ask, "action" | "spec">) => q.action === "change" && readSettings(root)?.triggers.find((t) => t.name === q.spec.name)?.on === false;
+
 /** What the Team view asks the user. */
-export const asksView = (root: string) => (readSettings(root)?.asks ?? []).map((q) => ({
-  request: q.id, name: q.spec.name, watches: q.spec.watches ?? "", every: q.spec.every, ...(q.spec.alert ? { alert: measure(q.spec.alert) } : {}), urgent: q.spec.urgent ?? [], found: q.found, why: q.why, command: q.spec.command, at: new Date(q.at).toISOString(),
-  ...(q.spec.to ? { to: q.spec.to.replace(/^kind:/, "") } : {}), ...(q.grant ? { grant: q.grant } : {}),
-}));
+export function asksView(root: string) {
+  const settings = readSettings(root);
+  return (settings?.asks ?? []).map((q) => {
+    const held = settings!.off ? heldBack(root, q) : undefined;
+    return {
+      request: held ? `${q.id}.${print(held)}` : q.id, name: q.spec.name, watches: q.spec.watches ?? "", every: q.spec.every, ...(q.spec.alert ? { alert: measure(q.spec.alert) } : {}), urgent: q.spec.urgent ?? [], found: q.found, why: q.why, command: q.spec.command, at: new Date(q.at).toISOString(),
+      ...(q.spec.to ? { to: q.spec.to.replace(/^kind:/, "") } : {}), ...(q.grant ? { grant: q.grant } : {}),
+      action: q.action, ...(staysOff(root, q) ? { staysOff: true } : {}),
+      ...(held ? { switchOn: { also: held.map((t) => `${t.watches || t.name} (every ${t.every} min)`) } } : {}),
+    };
+  });
+}
 
 // ---------- events ----------
 const NUMBERS = /^E-(\d+)(?:\s*-\s*E-(\d+))?$/i;

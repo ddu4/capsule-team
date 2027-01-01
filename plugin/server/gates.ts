@@ -27,7 +27,7 @@ import { onlyAbout } from "./stop.ts";
 import { queuedAs } from "./told.ts";
 import type { GateLine, SkipRequest } from "../shared/team.ts";
 import { stoppedByUser } from "./watch.ts";
-import { deliver, paseoLocal, setWork, workOf } from "./team.ts";
+import { deliver, paseoLocal, setWork, tellNew, workOf } from "./team.ts";
 import { mergingNow } from "./trees.ts";
 import { mayWrite } from "./write-gate.ts";
 
@@ -364,6 +364,7 @@ async function ask(hand: Hand, board: Board, root: string, id: string, kinds: Ki
       // Asked when the message goes out. A round that is over is not sent; a member that the user stopped stays stopped, and the request waits for its next turn.
       const how = await deliver(hand.paseo, board, seat, text, hand.reported, hand.compactor, undefined, undefined, () => (current() ? stoppedByUser(board, seat.name) : "gone"));
       if (how === "kept") stopped.push(made.at(-1)!);
+      await tellNew(hand.paseo, board, hand.compactor, sub, how);
     } catch (e) {
       await drop("cancelled: could not be reached");
       throw e;
@@ -509,7 +510,7 @@ async function flush(hand: Hand, board: Board, id: string) {
     if (!now()) { shift(p); continue; } // ended or changed: this message is outdated and is not sent
     const seat = rowOf(board, id)!.seat;
     if (p.to === "author") {
-      await deliver(hand.paseo, board, board.seats().find((x) => x.name === seat)!, p.text, hand.reported, hand.compactor);
+      await tellNew(hand.paseo, board, hand.compactor, id, await deliver(hand.paseo, board, board.seats().find((x) => x.name === seat)!, p.text, hand.reported, hand.compactor, undefined, undefined, () => (now() ? false : "gone")));
     } else {
       const supervisor = board.local().supervisor;
       if (supervisor) await hand.compactor.wake(hand.paseo, supervisor, p.text);

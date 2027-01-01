@@ -7,6 +7,7 @@ import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { COMPACT, ANY_LUNA, isWaiting, shownName, type Compaction } from "../shared/team.ts";
 import { asWritten, noMentions } from "./claude.ts";
+import { ClaudeCompactions, lastClaude } from "./claude-compact.ts";
 import type { Board } from "./core/board.ts";
 import { writeTextAtomic } from "./core/kn.ts";
 import { logPath, readEvents, type Event } from "./core/log.ts";
@@ -19,7 +20,7 @@ import { lunaWindow, shortenOf } from "./shorten.ts";
 import { isInactive } from "./staff.ts";
 import { chatOf } from "./windows.ts";
 import { readPage } from "./timeline.ts";
-import { answered } from "./queue.ts";
+import { answered, reload, StillReloading, WAIT } from "./queue.ts";
 import { mentions, wholly, withEarlier } from "./stop.ts";
 import { loaded } from "./supervisor.ts";
 import { agentOf, findTeam, hasClaudeRules, identityOf, openTeam, paseoLocal, waitsAfterClose, type Identity } from "./team.ts";
@@ -30,7 +31,7 @@ import { askedKnowledge, claim, goneNote, news, noteAsked, told, unsay } from ".
 import { owedSkills } from "./skills.ts";
 
 /** The plugin's own connection. The SDK that hooks and handlers get cannot change an agent's model. */
-export type Host = { client: Pick<ReturnType<typeof createHostClient>, "applyAgentConfig" | "refreshAgent" | "fetchWorkspaceSetupStatus" | "setAgentMode">; paseo: PaseoApi };
+export type Host = { client: Pick<ReturnType<typeof createHostClient>, "applyAgentConfig" | "refreshAgent" | "subscribeRawMessages" | "fetchWorkspaceSetupStatus" | "setAgentMode">; paseo: PaseoApi };
 export { readEvents };
 export type Overtakes = { id: string; waits?: boolean; stayed?: boolean };
 type Wanted = (queue: Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["queue"]["list"]>> | undefined) => boolean;
@@ -50,6 +51,8 @@ type Current = {
   /** Messages for this member that arrived meanwhile, in order. */
   waiting: string[];
   held: string | null; error?: string; userTook?: boolean;
+  /** Its chat closed and was reloaded, and it is being tried once more. */
+  retried?: boolean;
   /** A turn of the member has ended since this began. `canceled`: when the last one was cut, and no turn or reload has explained it yet. */
   ended?: boolean; canceled?: number; refreshed?: number;
   /** The user stopped it: what waits stays until its next turn. `over`: a stop ended /compact itself, so nothing more is logged of it. */
@@ -59,7 +62,7 @@ type Current = {
   /** Its line in compactions.jsonl is written. `kept`: the compaction is over and only the messages are left. */
   recorded?: boolean; kept?: boolean;
   /** `closed`: the chat's session may be closed, so nothing is sent before a call on it works. `reopens`: set once that was seen; how often Capsule reloaded the chat. `toldReload`: the user was asked to. */
-  closed?: boolean; reopens?: number; toldReload?: boolean;
+  closed?: boolean; reopens?: number; toldReload?: boolean; /** A reload was given up on while it may still run. */ slow?: boolean;
   /** Kept for the team's budget, not for a stop of the user's: it goes out when the budget allows. */
   byBudget?: boolean;
   /** How many of what waits, from the front, a stop for the budget took back out of Paseo's queue. */
@@ -208,6 +211,7 @@ export class Compactor {
   private readonly parked = new Map<string, Current[]>();
   private readonly expiries = new Map<string, { size: number; model: string; at: number }>();
   private readonly waits: typeof WAITS;
+  private readonly claude: ClaudeCompactions;
   /** A turn of a compaction was stopped; set by the watch. */
   onStop?: (agentId: string, me: Identity) => void;
   /** Set by the watch: the running turn may not change things by itself, so a message waits for its own turn and does not cut it. */
@@ -225,6 +229,8 @@ export class Compactor {
     this.notifications = notifications;
     this.host = host;
     this.waits = { ...WAITS, ...waits };
+    this.claude = new ClaudeCompactions((me, agentId, title, error) => void this.notifications.send({ title: title(shownName(me.seat)), body: error, key: `capsule-compact-${agentId}`, open: { type: "agent", agentId } })
+      .catch((e: unknown) => console.error("[capsule] notification failed:", e)), this.waits.limit, this.waits.flush);
   }
 
   /** The member's turns belong to a compaction, not to its work. */
@@ -254,12 +260,12 @@ export class Compactor {
   /** A compaction is under way. */
   active(agentId: string) {
     const c = this.current.get(agentId);
-    return !!c && !c.gated;
+    return (!!c && !c.gated) || this.claude.active(agentId);
   }
 
   /** Something is under way or waits here, so the member is not left without work. */
   occupied(agentId: string) {
-    return this.current.has(agentId) || !!this.kept.get(agentId)?.byBudget;
+    return this.current.has(agentId) || this.claude.active(agentId) || !!this.kept.get(agentId)?.byBudget;
   }
 
   /** Messages wait because the chat is not known to be safe. */
@@ -425,6 +431,7 @@ export class Compactor {
   /** A turn of the member begins. False: it is the compaction's own. After a canceled one, it is somebody's real turn. */
   turnBegins(agentId: string): boolean {
     delete this.unseen.get(agentId)?.rested;
+    if (this.claude.active(agentId)) return false;
     const c = this.current.get(agentId);
     if (!c) return true;
     if (this.busy(agentId) && !c.canceled && !c.stopped) return false;
@@ -443,6 +450,7 @@ export class Compactor {
   turnOver(agentId: string, canceled: boolean): boolean {
     const u = this.unseen.get(agentId);
     if (u) u.rested = Date.now();
+    if (this.claude.turnOver(agentId)) return true;
     const c = this.current.get(agentId);
     if (!c) return false;
     const own = this.busy(agentId) || !c.ended;
@@ -518,8 +526,10 @@ export class Compactor {
   view(root: string, agentId: string | undefined): { compacting: boolean; held: string | null; model: string | null; thinking: string | null; last: Compaction | null } {
     const c = agentId ? this.current.get(agentId) : undefined;
     const last = agentId ? lastEntry(root, agentId) : undefined;
+    const claude = agentId ? lastClaude(root, agentId) : undefined;
     const runs = !!c && !c.held && !c.gated;
-    return { compacting: runs, held: c?.held ?? null, model: runs ? c.model : null, thinking: runs ? c.thinking : null, last: last ?? null };
+    return { compacting: runs || (!!agentId && this.claude.active(agentId)), held: c?.held ?? null, model: runs ? c.model : null, thinking: runs ? c.thinking : null,
+      last: claude && !(last && last.at > claude.at) ? claude : last ?? null };
   }
 
   /** Whether the cache Copilot recorded for this member has run out. False when no expiry is known. */
@@ -640,6 +650,7 @@ export class Compactor {
         if (me && mayStop(me.root) && (budgetStops(me.root) || busy(agent))) return "not sent";
         // What must not go out unasked is never held: the caller asks again.
         if (me && !this.may(agentId, agent, me)) {
+          // Nobody waits for it: `paseo` is one that stays open, also where a screen call came here.
           void Promise.resolve(this.repair?.(paseo, agentId)).then(async () => {
             const now = await agentOf(paseo, agentId);
             if (!this.may(agentId, now, me)) this.warn(agentId, me, now);
@@ -796,12 +807,25 @@ export class Compactor {
       if (problem) throw new Error(problem);
       const root = identityOf(agent?.metadata)?.root;
       if (root) this.recover(root);
-      if (this.current.has(agentId)) throw new Error("It is already being compacted.");
+      if (this.current.has(agentId) || this.claude.active(agentId)) throw new Error("It is already being compacted.");
       if (!agent || blocked(agent)) throw new Error("It is working or waiting for an approval. Compact it when it is idle.");
+      if (agent.provider === "claude") return this.compactClaude(paseo, agent);
       await answered(this.host);
-      if (agent.provider !== "copilot") throw new Error("Capsule compacts only members that run on Copilot.");
+      if (agent.provider !== "copilot") throw new Error("Capsule compacts only members that run on Copilot or Claude.");
       if (!this.start(agent)) throw new Error(lastEntry(identityOf(agent.metadata)?.root ?? "", agentId)?.error ?? `It uses less than ${COMPACT.cold / 1000}k tokens, so compacting would save nothing.`);
     });
+  }
+
+  private async compactClaude(paseo: PaseoApi, agent: PaseoAgent): Promise<void> {
+    const me = identityOf(agent.metadata);
+    if (!me || agent.archivedAt || inactive(agent)) throw new Error("This member cannot be compacted.");
+    if (budgetStops(me.root)) throw new Error("The team is out of budget, so nothing was sent.");
+    // What already waits for it would take the turn that the result is read from.
+    if (await this.pendingFor(paseo, agent.id)) throw new Error("A message waits for it. Compact it when it is idle.");
+    // A turn may have begun while the queue was read.
+    const now = await answered(agentOf(paseo, agent.id));
+    if (!now || blocked(now)) throw new Error("It is working or waiting for an approval. Compact it when it is idle.");
+    await this.claude.start(paseo, me, agent.id, agent.lastUsage?.contextWindowUsedTokens ?? 0);
   }
 
   /** Gives a member the model that team.toml names, as provider/model. */
@@ -864,12 +888,52 @@ export class Compactor {
   }
 
   private async run(c: Current) {
+    await this.shorten(c);
+    if (c.closed && await this.mend(c)) await this.shorten(c);
+    if (this.stopped) return;
+    await this.finish(c);
+  }
+
+  /** Reloads a chat that closed on /compact, so that it can be tried once more. False: it was not reloaded, or somebody else has the chat now. */
+  private async mend(c: Current): Promise<boolean> {
+    const said = () => tryEvents(c.session, c.from)?.events.some((e) => e.type === "user.message");
+    if (this.stopped || c.userTook || c.stopped || said()) return false;
+    try {
+      const { client, paseo } = await this.host;
+      c.reopens = 0;
+      await this.unqueueCompact(paseo, c);
+      if (!(await this.reopen(client, paseo, c))) return false;
+      // The reload can take minutes, in which the chat may have been taken over.
+      const agent = await answered(agentOf(paseo, c.agentId));
+      const queued = (await answered(paseo.agents.ref(c.agentId).queue.list())).items.some((i) => i.text !== COMPACT_COMMAND);
+      await this.decide(c);
+      const model = agent && modelOf(agent);
+      const took = c.stopped ? "its turn was stopped" : !agent ? "Paseo does not show its chat" : this.takenBy(agent, tryEvents(c.session, c.from)?.events ?? [], queued)
+        ?? (busy(agent) ? "it went on working" : model !== COMPACT.model && model !== c.model ? "the user picked another model" : null);
+      if (took) {
+        c.userTook = true;
+        c.error = `Stopped, because ${took}.`;
+        return false;
+      }
+    } catch (e) {
+      console.error(`[capsule] the chat of ${c.me.seat} was not reloaded for another try:`, (e as Error).message);
+      return false;
+    }
+    Object.assign(c, { closed: false, error: undefined, ended: false, canceled: undefined, retried: true, from: tryEvents(c.session, c.from)?.end ?? c.from });
+    this.step(c, "switching");
+    return true;
+  }
+
+  private async shorten(c: Current) {
     try {
       const { client, paseo } = await this.host;
       await upToDate(c.me.root);
       // /compact is a turn too.
       if (budgetStops(c.me.root)) throw new Error("The team's budget is used up.");
-      if (c.model !== COMPACT.model) await this.setModel(client, c, COMPACT.model, null);
+      // After a reload the chat is usually on it still.
+      const now = c.retried ? await answered(agentOf(paseo, c.agentId)) : undefined;
+      const there = !!now && modelOf(now) === COMPACT.model;
+      if (c.model !== COMPACT.model && !there) await this.setModel(client, c, COMPACT.model, null);
       if (budgetStops(c.me.root)) throw new Error("The team's budget is used up.");
       this.step(c, "compacting");
       await paseo.agents.ref(c.agentId).send(COMPACT_COMMAND, { activeTurnBehavior: "queue", messageId: ownMessageId() });
@@ -881,7 +945,6 @@ export class Compactor {
       c.closed = MAYBE_CLOSED.test(c.error);
       console.error(`[capsule] ${c.me.seat} was not compacted:`, c.error);
     }
-    await this.finish(c);
   }
 
   private compacted = (events: readonly Event[]) => events.find((e) => e.type === "session.compaction_complete" && e.data.trigger === "manual")?.data;
@@ -1038,9 +1101,18 @@ export class Compactor {
         await this.unqueueCompact(paseo, c).catch(() => {});
         if (await this.reopen(client, paseo, c)) continue;
         if (c.reopens < REOPENS) throw e;
-        throw new NotReopened(`Its chat is closed and Capsule could not reopen it. Reload it: "Reload agent" in the agent tab's menu, or paseo agent reload ${c.agentId}.`);
+        const how = `"Reload agent" in the agent tab's menu, or paseo agent reload ${c.agentId}.`;
+        throw new NotReopened(c.slow ? `Its chat is closed and the reload has not answered in ${WAIT.reload / 60_000} minutes. Capsule sends no second one and goes on looking. If it stays closed, reload it: ${how}`
+          : `Its chat is closed and Capsule could not reopen it. Reload it: ${how}`);
       }
     }
+  }
+
+  /** Reloads a chat and waits as long as that takes (queue.ts); without the second connection, only as long as Paseo's client does. */
+  async reloadChat(agentId: string, without: () => Promise<unknown>) {
+    const host = await answered(this.host).catch(() => undefined);
+    if (host?.client) await reload(host.client, agentId);
+    else await answered(without());
   }
 
   /** Reloads a closed chat, at most twice for one compaction, never one that runs: that would cut off its turn. */
@@ -1051,9 +1123,13 @@ export class Compactor {
       c.reopens!++;
       this.save(c.me.root);
       try {
-        await answered(client.refreshAgent(c.agentId));
+        await reload(client, c.agentId);
         return true;
       } catch (e) {
+        if (e instanceof StillReloading) {
+          c.slow = true;
+          c.reopens = REOPENS;
+        }
         console.error(`[capsule] the chat of ${c.me.seat} was not reopened:`, (e as Error).message);
       }
     }
@@ -1126,10 +1202,7 @@ export class Compactor {
       const queued = items.length > 0;
       // What waits in a queue that Paseo does not hold goes out by itself: then somebody wrote, and nobody stopped the member.
       if (!items.some((i) => !i.held)) this.stoppedIn(c, events);
-      const model = events.findLast((e) => e.type === "session.model_change")?.data.newModel;
-      const took = agent && agent.provider !== "copilot" ? "its chat was moved to another provider"
-        : queued || events.some((e) => e.type === "user.message") ? "someone wrote in its chat"
-        : model && model !== COMPACT.model ? "the user picked another model" : events.some((e) => e.type === "abort") ? "its turn was stopped" : null;
+      const took = this.takenBy(agent, events, queued);
       if (took) {
         c.userTook = true;
         throw new Error(`Stopped, because ${took}.`);
@@ -1143,6 +1216,14 @@ export class Compactor {
       if (agent?.status === "idle" && this.compactions(events).reloaded) throw new Error("Its chat was reloaded, which ended the compaction.");
     }
     throw new Error(`The compaction did not finish in ${this.waits.turn / 1000} seconds.`);
+  }
+
+  /** Why the chat is no longer Capsule's to compact, or null. */
+  private takenBy(agent: PaseoAgent | undefined, events: readonly Event[], queued: boolean): string | null {
+    const model = events.findLast((e) => e.type === "session.model_change")?.data.newModel;
+    return agent && agent.provider !== "copilot" ? "its chat was moved to another provider"
+      : queued || events.some((e) => e.type === "user.message") ? "someone wrote in its chat"
+      : model && model !== COMPACT.model ? "the user picked another model" : events.some((e) => e.type === "abort") ? "its turn was stopped" : null;
   }
 
   /**
@@ -1166,6 +1247,11 @@ export class Compactor {
     const done = this.compacted(tryEvents(c.session, c.from)?.events ?? []);
     const ok = !!done && done.success !== false;
     if (ok) c.error = undefined;
+    // Only what the log shows at the end says whether the second try failed.
+    else if (c.retried && c.error) {
+      c.error = `Capsule reloaded its chat and tried once more: ${c.error}`;
+      this.notify(c, "was not shortened", c.error);
+    }
     saveEntry(c.me.root, { id: c.id, at: c.at, member: c.me.seat, agent: c.agentId, session: c.session, model: c.model, reason: c.reason, compacted: ok, error: c.error ?? null,
       before: c.tokens, after: ok ? done.postCompactionTokens : null, aiu: round(aiu(done?.compactionTokensUsed)), seconds: Math.round((Date.now() - Date.parse(c.at)) / 1000), waited: c.waiting.length,
       first: null, resumed: !ok, end });
@@ -1177,7 +1263,8 @@ export class Compactor {
     const me = agent && identityOf(agent.metadata);
     const entry = me && lastEntry(me.root, agentId);
     const board = me && openTeam(me.root);
-  const how = { activeTurnBehavior: interrupt && !(await this.waitsForTurn?.(paseo, agentId)) ? "interrupt" : "queue" } as const;
+  // "interrupt" cancels a running /compact.
+  const how = { activeTurnBehavior: interrupt && !this.claude.active(agentId) && !(await this.waitsForTurn?.(paseo, agentId)) ? "interrupt" : "queue" } as const;
     // An instance that is shutting down sends nothing; the error keeps what waits saved for the next one.
     const out = (message: string) => {
       if (this.stopped) throw new Error("The plugin stopped, so nothing was sent.");

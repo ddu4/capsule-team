@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { stopIn } from "../server/stops.ts";
+import { stopIn, stopsIn } from "../server/stops.ts";
 import type { Context } from "../server/scope.ts";
 import { tmpdir, write } from "./core/helpers/teamkit.ts";
 
@@ -54,6 +54,63 @@ test("asking for help with -h, looking a program up and a script that only names
   all(/remote|deploy|publish|own Paseo/, ["$(which git) push", "`command -v git` push", "\"$(command -v vercel)\" --prod", "$(command -v paseo) daemon restart", "command -v vercel | sh"]);
   all(/^names a file with keys, passwords or other secrets in a script$/, ["node -e 'x.includes(\".env.relay\")'", "python3 -c \"print('.env.relay' in names)\"", "node -e \"require('fs').readFileSync('.env')\""]);
   all(/^reads or changes keys/, ["cat .env.relay", "type .env"]);
+});
+
+test("a delete that begins at the root with a variable waits for the user, and a known value is judged by itself", (t) => {
+  const root = tmpdir(t, "stops-");
+  const c: Context = { root, cwd: root, role: "seat", seat: "api", owners: [], env: { HOME: root } };
+  const stops = (command: string) => stopsIn(command, c);
+  for (const [command, sentence] of [
+    ["rm -rf /$a", "If $a is empty, this deletes the whole folder /."],
+    ["rm -rf /$a/$b", "If $a and $b are empty, this deletes the whole folder /."],
+    ["rm -rf /${a}", "If ${a} is empty, this deletes the whole folder /."],
+    ['rm -rf "/$a"/*', "If $a is empty, this deletes everything in /."],
+    ["find /$a -delete", "If $a is empty, this deletes the whole folder /."],
+    ["find /${a} -delete", "If ${a} is empty, this deletes the whole folder /."],
+    ["find /$a/$b -delete", "If $a and $b are empty, this deletes the whole folder /."],
+    ["find -L /$a/$b -exec rm -rf {} +", "If $a and $b are empty, this deletes the whole folder /."],
+    ['find "/$a"/* -delete', "If $a is empty, this deletes everything in /."],
+    ["sh -c 'rm -rf /$a'", "If $a is empty, this deletes the whole folder /."],
+    ["rm -rf /$a/logs", "which is outside the workspace. If $a is empty, this deletes /logs."],
+    ["rm -rf /$a/$b/made-up/*", "If $a and $b are empty, this deletes everything in /made-up."],
+    ["find /${a}/made-up/$b -delete", "If ${a} and $b are empty, this deletes /made-up."],
+  ]) {
+    const [first] = stops(command);
+    assert.ok(first?.user && first.why.includes(sentence), `${command}: ${first?.why}`);
+  }
+  assert.match(stops("a=; rm -rf /$a")[0].why, /deletes \/, which is outside/);
+  assert.match(stops("a=usr/share/made-up; rm -rf /$a")[0].why, /deletes \/usr\/share\/made-up, which/);
+  // Known, never expanded, never empty, or no delete: as before.
+  for (const command of ["rm -rf '/$a'", "rm -rf $D/x", "rm -rf build/$id", "rm -rf /made-up-top/$id", "ls /$a", "find . -name /$a -delete"]) assert.deepEqual(stops(command), [], command);
+});
+
+test("a delete that waits and ends in a variable says what goes if it is empty, and nothing else changes", (t) => {
+  const root = tmpdir(t, "stops-");
+  const main: Context = { root, cwd: root, role: "seat", seat: "api", owners: [], env: { HOME: root } };
+  // A member's own copy: there a delete in it waits, when only the shell knows the place.
+  const copy: Context = { ...main, root: "/made-up/copy", cwd: "/made-up/copy", apart: [root] };
+  const outside = (path: string) => `changes or deletes ${path}, which is outside the workspace`;
+  const whole = (path: string, names = "$id is") => `. If ${names} empty, this deletes the whole folder ${path}.`;
+  const says: [Context, string, string][] = [
+    [main, "rm -rf ~/made-up/state/$id", `${outside("~/made-up/state/$id")}${whole("~/made-up/state")}`],
+    [main, "for x in a; do id=$(cat list); rm -rf \"$HOME/made-up/$id/\"; done", `${outside("~/made-up/$id")}${whole("~/made-up")}`],
+    [main, "rm -rf /usr/share/made-up/$a/$b", `${outside("/usr/share/made-up/$a/$b")}${whole("/usr/share/made-up", "$a and $b are")}`],
+    [main, "find /usr/share/made-up/$id -delete", `${outside("/usr/share/made-up/$id")}${whole("/usr/share/made-up")}`],
+    [main, "rm -rf /usr/share/made-up/$id/*", `${outside("/usr/share/made-up/$id/*")}. If $id is empty, this deletes everything in /usr/share/made-up.`],
+    [main, "git push && rm -rf /usr/share/made-up/$id", `sends work to a remote (git push)${whole("/usr/share/made-up")}`],
+    [copy, "rm -rf build/$id", `changes a place that only the shell knows (rm)${whole("/made-up/copy/build")}`],
+    // Known, not the last part, not a whole name, or never empty: the words stay.
+    [main, "id=k; rm -rf /usr/share/made-up/$id", outside("/usr/share/made-up/k")],
+    [main, "rm -rf /usr/share/made-up/old", outside("/usr/share/made-up/old")],
+    [main, "rm -rf /usr/share/made-up/$id/logs", outside("/usr/share/made-up/$id/logs")],
+    [main, "rm -rf /usr/share/made-up/pre-$id", outside("/usr/share/made-up/pre-$id")],
+    [main, "rm -rf /usr/share/made-up/${id:?}", outside("/usr/share/made-up/${id:?}")],
+    [main, "cd /usr/share && rm -rf $id", outside("/usr/share/$id")],
+    [copy, "rm -rf \"$id\"", "changes a place that only the shell knows (rm)"],
+  ];
+  for (const [c, command, words] of says) assert.equal(stopIn(command, c), words, command);
+  // Words only: what passed still passes.
+  for (const command of ["rm -rf build/$id", "rm -rf $id", "rm -rf ./$id", "rm -rf \"$D\"/x", "rm -rf /tmp/made-up/$id", "rm -rf api/$id/", "find api/$id -delete"]) assert.equal(stopIn(command, main), undefined, command);
 });
 
 test("secrets are the user's, words about them are not", (t) => {

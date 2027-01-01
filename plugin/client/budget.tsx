@@ -3,6 +3,8 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Pressable, View } from "react-native";
+import { useSent } from "./asked";
+import { readAgain } from "./status.ts";
 
 import { changeBudget, type RosterBudget, type SettingsBudget } from "../shared/team";
 import type { BudgetFields as Fields } from "./members.ts";
@@ -29,13 +31,14 @@ function useBudget(workspaceId: string) {
   return useMutation({
     mutationFn: (what: { action: "another" | "leave" | "goOn" | "stop" | "countFromNow"; unit?: "hours" | "aiu" | "usd" }) => run({ workspaceId, ...what }),
     onError: (e) => toast.error(errorText(e)),
-    onSettled: () => Promise.all([queries.invalidateQueries({ queryKey: ["capsule-roster"] }), queries.invalidateQueries({ queryKey: ["capsule-settings"] })]),
+    onSettled: () => readAgain(queries, ["capsule-settings"]),
   });
 }
 
 /** `quiet`: a stop the user chose, which asks nothing of him. */
 export function BudgetCard({ workspaceId, card, quiet, onChange }: { workspaceId: string; card: NonNullable<RosterBudget["card"]>; quiet?: boolean; onChange(): void }) {
   const act = useBudget(workspaceId);
+  const sent = useSent(act);
   return (
     <Card tone={quiet ? undefined : toneOf("needs")}>
       <View style={{ gap: 4 }}>
@@ -50,8 +53,8 @@ export function BudgetCard({ workspaceId, card, quiet, onChange }: { workspaceId
       ) : null))}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {card.buttons.map(({ label, action, unit }, i) => (
-          <Button key={label} kind={i ? (i === 1 ? "secondary" : "plain") : quiet ? "secondary" : "primary"} label={label} disabled={act.isPending}
-            busy={act.isPending && act.variables?.action === action} onPress={() => (action === "change" ? onChange() : act.mutate({ action, unit }))} />
+          <Button key={label} kind={i ? (i === 1 ? "secondary" : "plain") : quiet ? "secondary" : "primary"} label={label} disabled={sent}
+            busy={sent && act.variables?.action === action} onPress={() => (action === "change" ? onChange() : act.mutate({ action, unit }))} />
         ))}
       </View>
     </Card>

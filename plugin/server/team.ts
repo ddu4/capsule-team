@@ -15,7 +15,7 @@ import { readJson } from "./files.ts";
 import { readPage } from "./timeline.ts";
 import { backupOf, bringUpToDate, currentFormat } from "./format.ts";
 import type { Mark } from "./git.ts";
-import { NOT_THE_USER, roleExtra, seatPrompt, startNow, supervisorPrompt, type Depth } from "./instructions.ts";
+import { gateNotice, NOT_THE_USER, roleExtra, seatPrompt, startNow, supervisorPrompt, type Depth } from "./instructions.ts";
 import { agentModeOf, chosen, entryOf, free, pickedMode, setChoice } from "./permissions.ts";
 import { chatDue } from "./requests.ts";
 import { decidesState, setDecides } from "./decide-setting.ts";
@@ -267,21 +267,65 @@ export function deliver(...args: Parameters<typeof deliverNow>) {
   });
 }
 
-/** Members whose agent is being started. In memory only, until Paseo answers: `late` once someone waited in vain. */
-const starts = new Map<string, { done: Promise<void>; late?: boolean }>();
-
-async function waitFor(under: { done: Promise<void>; late?: boolean }, name: string, stuck = `Paseo did not answer within ${WAIT.paseo / 1000} s when ${name}'s chat was started, so nothing was sent and no second chat is started. It may still come through. If it stays like this, only reloading the Capsule plugin or restarting Paseo releases ${name}; that is the user's to do, so ask them. Until then give the work to another member.`) {
-  if (!under.late) await answered(under.done).catch(() => { under.late = true; });
-  if (under.late) throw new Error(stuck);
+/** For a send with no tool call to answer: the supervisor hears that a member's work began in a new chat. */
+export async function tellNew(paseo: PaseoApi, board: Board, compactor: Compactor, id: string, how: Awaited<ReturnType<typeof deliver>>) {
+  const supervisor = board.local().supervisor;
+  if (typeof how !== "object" || !supervisor) return;
+  await compactor.wake(paseo, supervisor, gateNotice(id, `${id} ${how.anew}.`)).catch((e) => console.error("[capsule] the supervisor was not told of a new chat:", e));
 }
 
-async function deliverNow(paseo: PaseoApi, board: Board, seat: SeatConfig, text: string, reported: Set<string>, compactor: Compactor, cutNote?: string, overtakes?: Overtakes, stays?: Stays): Promise<"started" | "queued" | "sent" | "compacting" | "budget" | "cut" | "kept" | "not sent"> {
-  const again = () => deliverNow(paseo, board, seat, text, reported, compactor, cutNote, overtakes, stays);
+/** Work that did not go to its member, and is not under way either. Told from a send of unknown outcome by its kind: its words carry a member's name. */
+export class NotSent extends Error {}
+
+/** Members whose agent is being started or brought back. In memory only, until Paseo answers: `late` once someone waited in vain. */
+const starts = new Map<string, { done: Promise<void>; late?: boolean; /** How long one waits, and hears then, where it is not a start. */ wait?: number; stuck?: Error }>();
+
+/** Chats that gave no answer when they were brought back: they may open later, in the mode they had. */
+const unopened = new Set<string>();
+
+const unopenedText = (name: string) => `Paseo gave no answer yet when ${name}'s archived chat was brought back, so nothing was sent and no new chat was started. The chat may open later: try again then.`;
+
+/** An archived chat, brought back as Paseo's Unarchive does. Undefined if Paseo could not: the chat is then left archived. Only an error that Paseo itself sends says so: without an answer it may still open. */
+async function bringBack(paseo: PaseoApi, compactor: Compactor, name: string, agentId: string): Promise<PaseoAgent | undefined> {
+  const ref = paseo.agents.ref(agentId);
+  const noAnswer = (cause: unknown) => {
+    unopened.add(agentId);
+    return new NotSent(unopenedText(name), { cause });
+  };
+  try {
+    await compactor.reloadChat(agentId, () => ref.reload());
+  } catch (e) {
+    if ((e as Error).name !== "DaemonRpcError") throw noAnswer(e);
+    console.error(`[capsule] ${name}'s archived chat was not brought back:`, e);
+    // Paseo unarchives before it opens the session. A new chat starts only once this one is known to be archived again, or gone.
+    try {
+      const now = (await answered(ref.refresh()))?.agent;
+      if (now && !now.archivedAt) await answered(ref.archive());
+    } catch (x) {
+      // Open as far as Paseo knows: its mode is set before anything goes into it.
+      unopened.add(agentId);
+      throw new NotSent(`Paseo could not bring back ${name}'s archived chat ${agentId} and did not confirm that it is archived again, so nothing was sent and no new chat was started. Try again later.`, { cause: x });
+    }
+    return undefined;
+  }
+  // A look that fails here says nothing about the chat: it throws, and no second chat is started.
+  const now = (await answered(ref.refresh()).catch((e) => { throw noAnswer(e); }))?.agent;
+  return now && !now.archivedAt ? now : undefined;
+}
+
+async function waitFor(under: { done: Promise<void>; late?: boolean; wait?: number; stuck?: Error }, name: string, stuck: string | Error = under.stuck ?? `Paseo did not answer within ${WAIT.paseo / 1000} s when ${name}'s chat was started, so nothing was sent and no second chat is started. It may still come through. If it stays like this, only reloading the Capsule plugin or restarting Paseo releases ${name}; that is the user's to do, so ask them. Until then give the work to another member.`) {
+  if (!under.late) await answered(under.done, under.wait).catch(() => { under.late = true; });
+  if (under.late) throw typeof stuck === "string" ? new Error(stuck) : stuck;
+}
+
+/** `anew`: the member had a chat, and a new one without its conversation was started; says why. `refused`: the chat Paseo just did not bring back. */
+async function deliverNow(paseo: PaseoApi, board: Board, seat: SeatConfig, text: string, reported: Set<string>, compactor: Compactor, cutNote?: string, overtakes?: Overtakes, stays?: Stays, refused?: string): Promise<"started" | { anew: string } | "queued" | "sent" | "compacting" | "budget" | "cut" | "kept" | "not sent"> {
+  const again = (no = refused) => deliverNow(paseo, board, seat, text, reported, compactor, cutNote, overtakes, stays, no);
   const root = resolve(board.team, "..");
   await upToDate(root);
   // As it is now: it may have changed while this waited.
   seat = board.seats().find((s) => s.name === seat.name) ?? seat;
-  if (isInactive(seat)) throw new Error(`${seat.name} is inactive.`);
+  if (isInactive(seat)) throw new NotSent(`${seat.name} is inactive.`);
   installSkills(board);
   // One start for a member, looked for before its agent: Paseo may show that one before it has answered.
   const key = `${board.team}\0${seat.name}`, earlier = starts.get(key);
@@ -290,7 +334,10 @@ async function deliverNow(paseo: PaseoApi, board: Board, seat: SeatConfig, text:
     return again();
   }
   const known = board.local().seats?.[seat.name];
-  const existing = await answered(agentOf(paseo, known));
+  // A look that failed is not a missing chat: a new one would take a member's place. A clone's is Capsule's own to replace.
+  const existing = await answered(!known || board.copies()[seat.name] ? agentOf(paseo, known) : paseo.agents.ref(known).refresh().then((r) => r?.agent ?? undefined, (e) => {
+    throw new NotSent(`Paseo did not say whether ${seat.name} has a chat, so nothing was sent and no new one was started. Try again in a moment.`, { cause: e });
+  }));
   if (existing) {
     await syncModel(compactor, board, seat.name, existing).catch((e) => console.error("[capsule] could not keep the model in step:", e));
     seat = board.seats().find((s) => s.name === seat.name) ?? seat;
@@ -303,19 +350,58 @@ async function deliverNow(paseo: PaseoApi, board: Board, seat: SeatConfig, text:
     if (under) await waitFor(under, seat.name);
     return again();
   }
-  if (existing && !existing.archivedAt) {
-    const cut = !!cutNote && existing.status === "running" && !compactor.active(existing.id);
-    const how = await compactor.wake(paseo, existing.id, cut ? `${text}\n\n${cutNote}` : text, reported.delete(existing.id) || cut, overtakes, undefined, undefined, stays);
+  // A chat that was archived is in the mode it had then: the one it is to have is set before its work starts it.
+  const setUpFirst = (agentId: string) => compactor.repair?.(paseo, agentId).catch((e) => console.error(`[capsule] the chat of ${seat.name} was not set up:`, e));
+  const send = async (chat: PaseoAgent) => {
+    if (unopened.has(chat.id)) {
+      await setUpFirst(chat.id);
+      unopened.delete(chat.id);
+    }
+    const cut = !!cutNote && chat.status === "running" && !compactor.active(chat.id);
+    const how = await compactor.wake(paseo, chat.id, cut ? `${text}\n\n${cutNote}` : text, reported.delete(chat.id) || cut, overtakes, undefined, undefined, stays);
     return cut && how === "sent" ? "cut" : how;
-  }
+  };
+  if (existing && !existing.archivedAt && known !== refused) return send(existing);
   if (stays?.() === "gone") return "not sent";
-  // A new chat is a turn: the message waits until the budget allows one.
+  // A new chat is a turn: the message waits until the budget allows one. Nothing is brought back before it does.
   if (budgetStops(root)) {
     changeBudget(root, (b) => { (b.parked ??= []).push({ seat: seat.name, text }); });
     return "budget";
   }
+  // Why the member's earlier chat is not the one that goes on. A clone's chat is Capsule's to archive: it is never brought back.
+  let lost: string | undefined;
+  if (known && !board.copies()[seat.name]) {
+    const provider = existing?.provider;
+    if (!existing) lost = `Paseo did not show its earlier chat ${known}`;
+    else if (known === refused) lost = `Paseo could not bring back its archived chat ${known}, which is still in Paseo`;
+    else if (!seat.model?.startsWith(`${provider}/`)) lost = `its archived chat ${known} runs on ${provider} and ${seat.name} now runs on ${seat.model}; that chat is still in Paseo`;
+    else {
+      let done!: () => void;
+      const start: NonNullable<ReturnType<typeof starts.get>> = { done: new Promise<void>((r) => { done = r; }), wait: WAIT.reload + WAIT.paseo, stuck: new NotSent(unopenedText(seat.name)) };
+      starts.set(key, start);
+      // Held until the work is out, so that what comes meanwhile follows it.
+      try {
+        const back = await bringBack(paseo, compactor, seat.name, known).catch((e: Error) => {
+          // What waits behind this is not sent either.
+          Object.assign(start, { late: true, stuck: e });
+          throw e;
+        });
+        if (back) {
+          // What changed while it was archived has not reached the chat.
+          const model = back.model ?? back.runtimeInfo?.model;
+          if (model && `${back.provider}/${model}` !== seat.model) await compactor.apply(back.id, seat.model).catch((e) => console.error(`[capsule] ${seat.name} did not take the model ${seat.model}:`, e));
+          unopened.delete(back.id);
+          await setUpFirst(back.id);
+          return await send(back);
+        }
+      }
+      finally { starts.delete(key); done(); }
+      // Much can have changed while that was tried (cancelled, the budget): all of it is looked at anew.
+      return again(known);
+    }
+  }
   await startSeat(paseo, board, seat, apart, (role, note) => ({ prompt: `${role}\n\n---\n\n${text}${note}` }));
-  return "started";
+  return lost ? { anew: `started ${seat.name} in a new chat, without its earlier conversation: ${lost}` } : "started";
 }
 
 /** A member's first chat, whose first message `compose` makes of its role and what is owed to it. */
